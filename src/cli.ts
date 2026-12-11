@@ -68,7 +68,7 @@ Options:
 }
 
 // ── Argument parsing ──
-export function parseArgs(args: string[]): { command: string; port: number; serviceName: string; displayName: string; agent?: string; resume?: string; listSessions?: boolean; permissionMode?: string; allowRules?: string[]; denyRules?: string[]; addDirs?: string[]; printMode?: boolean; acp?: boolean } {
+export function parseArgs(args: string[]): { command: string; port: number; serviceName: string; displayName: string; agent?: string; resume?: string; listSessions?: boolean; permissionMode?: string; allowRules?: string[]; denyRules?: string[]; addDirs?: string[]; printMode?: boolean; acp?: boolean; headless?: boolean; headlessSessionId?: string; headlessFork?: boolean; headlessTimeoutMs?: number; headlessName?: string } {
   const command = args[0] ?? 'help';
   let port = DEFAULT_PORT;
   let serviceName = DEFAULT_SERVICE_NAME;
@@ -78,6 +78,11 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
   let listSessions = false;
   let permissionMode: string | undefined;
   let acp = false;
+  let headless = false;
+  let headlessSessionId: string | undefined;
+  let headlessFork = false;
+  let headlessTimeoutMs: number | undefined;
+  let headlessName: string | undefined;
   const allowRules: string[] = [];
   const denyRules: string[] = [];
   const addDirs: string[] = [];
@@ -120,6 +125,21 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
       // 缺省 useChat (daemon 8711 Anthropic 面) 不动。ACP 面段落 resume 由
       // dsh session/list 自管, --resume 与 --acp 并给时以 ACP 自管为准。
       acp = true;
+    } else if (args[i] === '--headless') {
+      // M4.5（CEO 令 2026-12-12 02:33）：R 本地域接线面——trirlc chat 常驻
+      // stream-json 席位会话（claude agent sdk 方式自研形·TOS bridge 拉起）。
+      headless = true;
+    } else if (args[i] === '--session-id' && args[i + 1]) {
+      headlessSessionId = args[i + 1];
+      i++;
+    } else if (args[i] === '--fork-session') {
+      headlessFork = true;
+    } else if (args[i] === '--timeout-ms' && args[i + 1]) {
+      headlessTimeoutMs = Number(args[i + 1]);
+      i++;
+    } else if ((args[i] === '--name' || args[i] === '-n') && args[i + 1]) {
+      headlessName = args[i + 1];
+      i++;
     }
   }
 
@@ -143,7 +163,7 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
     process.exit(1);
   }
 
-  return { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp };
+  return { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName };
 }
 
 // ── Process identity (REQ-018) ──
@@ -477,7 +497,22 @@ async function cmdRun(port: number, permissionMode?: string, allowRules?: string
 
 // ── TUI Chat command ──
 
-async function cmdChat(port: number, agent?: string, resume?: string, permissionMode?: string, allowRules?: string[], denyRules?: string[], addDirs?: string[], printMode?: boolean, acp?: boolean): Promise<void> {
+async function cmdChat(port: number, agent?: string, resume?: string, permissionMode?: string, allowRules?: string[], denyRules?: string[], addDirs?: string[], printMode?: boolean, acp?: boolean, headless?: boolean, headlessSessionId?: string, headlessFork?: boolean, headlessTimeoutMs?: number, headlessName?: string): Promise<void> {
+  // M4.5: --headless = 常驻 stream-json 席位会话（TOS bridge 拉起·claude agent sdk
+  // 方式自研形）。daemon ensure 链全跳（in-process agentLoop·session-history 直落盘）。
+  if (headless) {
+    const { runHeadlessChat } = await import('./cli/chat-headless.js');
+    return await runHeadlessChat({
+      agent,
+      name: headlessName,
+      sessionId: headlessSessionId,
+      resume,
+      forkSession: headlessFork,
+      permissionMode: permissionMode === 'bypass' ? 'bypassPermissions' : permissionMode,
+      maxTurns: undefined,
+      timeoutMs: headlessTimeoutMs,
+    });
+  }
   // D' 段 2 (观察项收口): --acp = dsh 子进程直连面 —— daemon ensure 链 (Step1-4) /
   // notifications (4.5) / daemon resume (Step5) / init 流程全跳, ACP 后端零 daemon
   // 依赖 (useAcpSession 生命周期自管: list→resume/new→close)。TUI 启动段两面共享。
@@ -1392,7 +1427,7 @@ async function runModelCommand(restArgs: string[], port: number): Promise<void> 
 }
 
 // ── Entry ──
-const { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp } = parseArgs(process.argv.slice(2));
+const { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName } = parseArgs(process.argv.slice(2));
 
 (async () => {
   // 正名过渡期（范围④）：旧名调用→单行弃用引导（stderr，不阻塞），随后照常执行。
@@ -1425,7 +1460,7 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
       await cmdRun(port, permissionMode, allowRules, denyRules, addDirs, printMode);
       break;
     case 'chat':
-      await cmdChat(port, agent, resume, permissionMode, allowRules, denyRules, addDirs, printMode, acp);
+      await cmdChat(port, agent, resume, permissionMode, allowRules, denyRules, addDirs, printMode, acp, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName);
       break;
     case 'company': {
       // REQ-017: debug reset — wipe company state + workspace skeleton for re-onboarding

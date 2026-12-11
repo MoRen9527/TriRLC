@@ -25,6 +25,7 @@ import type { AgentTier, PermissionMode, PermissionRule } from '@tricompany/agen
 import { isPlanModeActive, PLAN_MODE_WHITELIST } from '../tools/plan-mode.js';
 import { validateMessage, type GuardResult } from '@tricompany/agent-core';
 import { listAgents as listClaudeAgents, sendMessage as sendClaudeMessage } from '../orchestration/session-bridge.js';
+import { getSeatSessionManager } from '../orchestration/seat-sessions.js';
 import type { Message, ToolDefinition, UsageSummary } from 'trimodel';
 import { createModelClient } from 'trimodel';
 import { createEventQueue } from '../event-queue/index.js';
@@ -2542,6 +2543,23 @@ export function createTriRLCApp(env: TriRLCEnv) {
               return;
             }
             const lookupKey = decodeURIComponent(claudeMessageMatch[1]);
+            // M4.5（CEO 令 2026-12-12 02:33）：R 本地域席位=trirlc chat 常驻会话
+            // （seat-sessions 管理器优先·claude code 桥降级为遗留 fallback）。
+            const seatManager = getSeatSessionManager();
+            if (seatManager.roster().some((d) => d.seat === lookupKey)) {
+              const seatTimeoutMs = typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs)
+                ? Math.min(Math.max(body.timeoutMs, 30_000), 600_000)
+                : 300_000;
+              const seatResult = await seatManager.deliver(lookupKey, body.message.trim(), seatTimeoutMs);
+              res.writeHead(seatResult.ok ? 200 : 502, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({
+                ok: seatResult.ok,
+                reply: seatResult.reply,
+                error: seatResult.error,
+                task: { taskId, description: body.message.trim(), status: seatResult.ok ? 'completed' : 'failed', sessionId: seatResult.sessionId },
+              }));
+              return;
+            }
             const sessions = await listClaudeAgents({ cwd: env.projectRoot });
             const session = sessions.find((s) =>
               s.sessionId === lookupKey || s.agentId === lookupKey || s.name === lookupKey);
@@ -2604,6 +2622,14 @@ export function createTriRLCApp(env: TriRLCEnv) {
               res.writeHead(500, { 'content-type': 'application/json' });
               res.end(JSON.stringify({ ok: false, error: 'claude_agents_unavailable', message: (err as Error).message }));
             }
+            return;
+          }
+
+          // M4.5: scope=seat —— R 本地域常驻席位运行态（seat-sessions 管理器）
+          if (scope === 'seat') {
+            const seats = getSeatSessionManager().state();
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, agents: seats, count: seats.length, scope }));
             return;
           }
 
