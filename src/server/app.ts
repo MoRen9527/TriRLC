@@ -24,6 +24,7 @@ import type { AgentEvent, AgentLoopOptions, AgentLoopDeps } from '@tricompany/ag
 import type { AgentTier, PermissionMode, PermissionRule } from '@tricompany/agent-core';
 import { isPlanModeActive, PLAN_MODE_WHITELIST } from '../tools/plan-mode.js';
 import { validateMessage, type GuardResult } from '@tricompany/agent-core';
+import { listAgents as listClaudeAgents, sendMessage as sendClaudeMessage } from '../orchestration/session-bridge.js';
 import type { Message, ToolDefinition, UsageSummary } from 'trimodel';
 import { createModelClient } from 'trimodel';
 import { createEventQueue } from '../event-queue/index.js';
@@ -2518,6 +2519,71 @@ export function createTriRLCApp(env: TriRLCEnv) {
           return;
         }
 
+        // ── POST /internal/v1/agents/{id}/message ──
+        // TriRMC/TriMMC/TriMLC 同形：daemon 接收 TOS HTTP 派发，经 Claude Code CLI
+        // session-bridge 驱动 headless；--fork-session 保护运行中交互会话。
+        const claudeMessageMatch = req.url?.match(/^\/internal\/v1\/agents\/([^/]+)\/message$/);
+        if (claudeMessageMatch && req.method === 'POST') {
+          const taskId = `rlc-task-${Date.now()}`;
+          try {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) chunks.push(chunk as Buffer);
+            let body: { message?: unknown; timeoutMs?: unknown };
+            try {
+              body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}');
+            } catch {
+              res.writeHead(400, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'invalid_json' }));
+              return;
+            }
+            if (typeof body.message !== 'string' || !body.message.trim()) {
+              res.writeHead(400, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'message_required' }));
+              return;
+            }
+            const lookupKey = decodeURIComponent(claudeMessageMatch[1]);
+            const sessions = await listClaudeAgents({ cwd: env.projectRoot });
+            const session = sessions.find((s) =>
+              s.sessionId === lookupKey || s.agentId === lookupKey || s.name === lookupKey);
+            if (!session) {
+              res.writeHead(404, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'agent_not_found', key: lookupKey }));
+              return;
+            }
+            const timeoutMs = typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs)
+              ? Math.min(Math.max(body.timeoutMs, 30_000), 600_000)
+              : 120_000;
+            const bridge = await sendClaudeMessage(session.sessionId, body.message.trim(), {
+              cwd: session.cwd || env.projectRoot,
+              timeoutMs,
+              // fork 标题钉：派生会话钉 <seat>-fork-<taskId>，防继承席位 customTitle
+              // 造成同名多候选（下次去歧义歧义拒→席位纯 -n 零档→桥 resume 断链）
+              sessionTitle: `${lookupKey}-fork-${taskId}`,
+            });
+            if (bridge.ok) {
+              res.writeHead(200, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({
+                ok: true,
+                agent: session,
+                task: { taskId, description: body.message.trim(), status: 'completed' },
+                reply: bridge.reply,
+              }));
+            } else {
+              res.writeHead(502, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({
+                ok: false,
+                error: 'bridge_failed',
+                timedOut: bridge.timedOut,
+                task: { taskId, description: body.message.trim(), status: 'failed', error: bridge.error },
+              }));
+            }
+          } catch (err) {
+            res.writeHead(500, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'bridge_error', message: (err as Error).message }));
+          }
+          return;
+        }
+
         // ── GET /internal/v1/agents ──
         // Returns agents loaded from TriCompany .contract.yaml and/or builtin agents.
         // Supports ?scope=company|builtin|all (default: all).
@@ -2528,6 +2594,18 @@ export function createTriRLCApp(env: TriRLCEnv) {
         if (agentsUrlMatch && req.method === 'GET') {
           const urlObj = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
           const scope = urlObj.searchParams.get('scope') ?? 'all';
+
+          if (scope === 'claude') {
+            try {
+              const claudeAgents = await listClaudeAgents({ cwd: env.projectRoot });
+              res.writeHead(200, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, agents: claudeAgents, count: claudeAgents.length, scope }));
+            } catch (err) {
+              res.writeHead(500, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'claude_agents_unavailable', message: (err as Error).message }));
+            }
+            return;
+          }
 
           const agents: Array<{
             id: string;
