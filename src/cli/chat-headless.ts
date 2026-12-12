@@ -177,7 +177,10 @@ export async function runHeadlessChat(opts: HeadlessChatOptions): Promise<void> 
         cwd,
         signal: turnAbort.signal,
       })) {
-        if (ev.type === 'assistant_message') {
+        if (ev.type === 'content_delta') {
+          // token 流出口（P0-3 流式·PM 评估卷 B 层）：delta 以 stream_event 信封透传
+          writeOut({ type: 'stream_event', delta: ev.delta, session_id: sessionId, uuid: randomUUID() });
+        } else if (ev.type === 'assistant_message') {
           finalText = ev.content ?? finalText;
           numTurns = ev.turn ?? numTurns;
           writeOut({
@@ -186,6 +189,11 @@ export async function runHeadlessChat(opts: HeadlessChatOptions): Promise<void> 
             session_id: sessionId,
             uuid: randomUUID(),
           });
+        } else if (ev.type === 'tool_call') {
+          writeOut({ type: 'tool_call', name: (ev as { name?: string }).name ?? '', arguments: String((ev as { arguments?: string }).arguments ?? '').slice(0, 400), session_id: sessionId, uuid: randomUUID() });
+        } else if (ev.type === 'tool_result') {
+          const tr = ev as { content?: unknown; is_error?: unknown };
+          writeOut({ type: 'tool_result', is_error: tr.is_error === true, content: String(tr.content ?? '').slice(0, 500), session_id: sessionId, uuid: randomUUID() });
         } else if (ev.type === 'loop_end') {
           subtype = ev.reason === 'done' ? 'success' : ev.reason === 'error' ? 'error_during_execution' : 'success';
         } else if (ev.type === 'error') {
