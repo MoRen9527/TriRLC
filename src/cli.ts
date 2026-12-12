@@ -583,6 +583,11 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   // Step 5: if resume, fetch session from daemon
   let resumeOpts: { sessionId?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }>; systemPrompt?: string } | undefined;
   if (resume) {
+    // M4.5 会话账桥（CEO 2026-12-12 令②）：daemon sessions.db 与 headless 的
+    // session-history JSONL 两本账——resume 先查 daemon，查无再查 JSONL 盘档并
+    // 直接以其消息为种子起 TUI（不强制回写 daemon；TUI 后续写面=daemon 账，
+    // 一次性收敛为单写面。两账长期并轨候窗）。
+    let seeded = false;
     try {
       const fetchUrl = `http://127.0.0.1:${port}/internal/v1/sessions/${resume}`;
       const res = await fetch(fetchUrl);
@@ -593,12 +598,37 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
           .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content! }));
         resumeOpts = { sessionId: resume, messages: msgs };
         console.log(`[trilc] resumed session ${resume} with ${msgs.length} messages`);
-      } else {
-        console.error(`[trilc] session ${resume} not found or has no messages`);
-        process.exit(1);
+        seeded = true;
       }
-    } catch (err) {
-      console.error(`[trilc] failed to fetch session ${resume}:`, (err as Error).message);
+    } catch { /* fall through to JSONL lookup */ }
+    if (!seeded) {
+      try {
+        const { SessionHistoryStore } = await import('@tricompany/agent-core');
+        const { join } = await import('node:path');
+        // 数据根以写方面为准：daemon 生态 TRILC_DATA_DIR=%LOCALAPPDATA%\trirlc
+        // （有 r·headless 45 档所在）；readEnv 默认 trilc（无 r）是另一目录——
+        // 2026-12-12 实锚：resume 桥误读 trilc 致全 miss（trilc/trirlc 两目录并存）。
+        const dataRoot = process.env.TRILC_DATA_DIR
+          ?? join(process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp', 'trirlc');
+        const store = new SessionHistoryStore(join(dataRoot, 'projects'), 'trirlc-0.9.1');
+        const hit = store.resolveId(resume, process.cwd());
+        if (hit) {
+          const loaded = store.load(hit.sessionId, hit.cwd);
+          const msgs = loaded.messages
+            .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+            .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+          if (msgs.length > 0) {
+            resumeOpts = { sessionId: hit.sessionId, messages: msgs };
+            console.log(`[trilc] resumed headless transcript ${hit.sessionId} with ${msgs.length} messages`);
+            seeded = true;
+          }
+        }
+      } catch (err) {
+        console.error(`[trilc] headless transcript lookup failed:`, (err as Error).message);
+      }
+    }
+    if (!seeded) {
+      console.error(`[trilc] session ${resume} not found or has no messages`);
       process.exit(1);
     }
   }
@@ -657,7 +687,7 @@ async function startChatTui(
     // useChat 不动 (现役链路零回归); ACP 面段落 resume 由 dsh 自管, daemon
     // resumeOpts 只在 daemon 面生效。
     const startOpts = acp ? { ...opts, backend: 'acp' as const } : opts;
-    const root = await startTUI(startOpts);
+    const root = await startTUI(startOpts, { current: null });
     await root.waitUntilExit();
       // 2026-08-16 CEO UX：/exit 花屏——退出时 ANSI 清屏 + 光标复位（Ink 残留边框清理）
       process.stdout.write('[2J[H[0J');
