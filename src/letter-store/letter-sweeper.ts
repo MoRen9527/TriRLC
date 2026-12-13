@@ -82,7 +82,7 @@ export function createLetterSweeper(deps: LetterSweeperDeps, opts: LetterSweeper
   function rePush(letter: LetterRecord, reason: string): void {
     deps.letterStore.recordRetry(letter.letterId, reason);
     deps.wake();
-    console.log(`[trilc:letter-sweep] re-push ${letter.letterId} (${reason})`);
+    console.log(`[trirlc:letter-sweep] re-push ${letter.letterId} (${reason})`);
   }
 
   /** 原子升级：冻结原信 + 建 ref 新信封（escalateLetter 单事务） */
@@ -94,11 +94,11 @@ export function createLetterSweeper(deps: LetterSweeperDeps, opts: LetterSweeper
         priority: '急件',
         payload: { reason, escalatedBy: `${LEAD_AGENT_ID}(auto-sweep)` },
       });
-      console.log(`[trilc:letter-sweep] escalated ${letter.letterId} → ${escalateTo} (${reason})`);
+      console.log(`[trirlc:letter-sweep] escalated ${letter.letterId} → ${escalateTo} (${reason})`);
       return true;
     } catch (err) {
       // 竞态（收件人恰好已读/已办结等）：记日志不重试，下轮扫描按新状态判定
-      console.warn(`[trilc:letter-sweep] escalate ${letter.letterId} failed: ${(err as Error).message}`);
+      console.warn(`[trirlc:letter-sweep] escalate ${letter.letterId} failed: ${(err as Error).message}`);
       return false;
     }
   }
@@ -160,7 +160,7 @@ export function createLetterSweeper(deps: LetterSweeperDeps, opts: LetterSweeper
       const summary = sweep();
       if (summary.rescued || summary.escalated || summary.expired) {
         deps.onSweep?.(summary);
-        console.log(`[trilc:letter-sweep] sweep: rescued=${summary.rescued} escalated=${summary.escalated} expired=${summary.expired}`);
+        console.log(`[trirlc:letter-sweep] sweep: rescued=${summary.rescued} escalated=${summary.escalated} expired=${summary.expired}`);
       }
       return summary;
     } finally {
@@ -172,10 +172,10 @@ export function createLetterSweeper(deps: LetterSweeperDeps, opts: LetterSweeper
 
   function start(): void {
     if (timer) return;
-    console.log(`[trilc:letter-sweep] started (interval=${intervalMs}ms)`);
+    console.log(`[trirlc:letter-sweep] started (interval=${intervalMs}ms)`);
     timer = setInterval(() => {
       try { runSweep(); } catch (err) {
-        console.error(`[trilc:letter-sweep] sweep failed:`, err instanceof Error ? err.message : String(err));
+        console.error(`[trirlc:letter-sweep] sweep failed:`, err instanceof Error ? err.message : String(err));
       }
     }, intervalMs);
     timer.unref();
@@ -185,7 +185,7 @@ export function createLetterSweeper(deps: LetterSweeperDeps, opts: LetterSweeper
     if (!timer) return;
     clearInterval(timer);
     timer = null;
-    console.log(`[trilc:letter-sweep] stopped`);
+    console.log(`[trirlc:letter-sweep] stopped`);
   }
 
   function isRunning(): boolean {

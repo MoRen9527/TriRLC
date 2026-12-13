@@ -52,11 +52,11 @@ export function installCrashHandlers(
       appendFileSync(logPath, JSON.stringify(line) + '\n');
     } catch (writeErr) {
       console.error(
-        '[trilc] crash.log append failed:',
+        '[trirlc] crash.log append failed:',
         writeErr instanceof Error ? writeErr.message : String(writeErr),
       );
     }
-    console.error(`[trilc] ${kind}: ${line.message}`);
+    console.error(`[trirlc] ${kind}: ${line.message}`);
     if (line.stack) console.error(line.stack);
     if (!logOnly) exit(1);
   };

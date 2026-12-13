@@ -12,7 +12,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 const DEFAULT_INTERVAL_MS = 3_600_000; // 1 hour
-const LOG_PREFIX = '[trilc:reaper]';
+const LOG_PREFIX = '[trirlc:reaper]';
 
 const SWEEP_SQL = `
   DELETE FROM sessions WHERE status = 'expired';

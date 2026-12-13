@@ -5,7 +5,7 @@
 // On limit exceeded: stop, write error log, emit TUI notification file.
 //
 // Usage:
-//   trilc watchdog [--port 8711] [--data-dir <path>]
+//   trirlc watchdog [--port 8711] [--data-dir <path>]
 //
 // The watchdog spawns the main TriRLC process as a child and monitors its
 // lifecycle. It is designed to be used as a standalone supervisory process,
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync, appendFileSync, writeFileSync, unlinkSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 
-const LOG_PREFIX = "[trilc:watchdog]";
+const LOG_PREFIX = "[trirlc:watchdog]";
 
 // ── Constants ──
 

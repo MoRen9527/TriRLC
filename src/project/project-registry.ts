@@ -1,7 +1,7 @@
 // ── Project Registry（注册点）──
 // design-v2 §③ 落地（i3-1 拆解 §一，schema 先行冻结供 I4 并行）：
 //
-//   落点   = %LOCALAPPDATA%\trilc\project-registry.json（固定路径，不随
+//   落点   = %LOCALAPPDATA%\trirlc\project-registry.json（固定路径，不随
 //            TRILC_DATA_DIR 覆盖——测试隔离读共享注册点只读无害，写入仅
 //            daemon 单主体）。TRILC_PROJECT_REGISTRY env 仅供测试隔离
 //            （r19 教训同款：生产无此 env 时恒为固定路径）。
@@ -75,10 +75,10 @@ export function defaultRegistryFile(): ProjectRegistryFile {
 
 // ── 固定落点 ──
 
-/** 固定路径：%LOCALAPPDATA%\trilc\project-registry.json（不随 TRILC_DATA_DIR 覆盖）。 */
+/** 固定路径：%LOCALAPPDATA%\trirlc\project-registry.json（不随 TRILC_DATA_DIR 覆盖）。 */
 export function defaultRegistryPath(): string {
   const localAppData = process.env.LOCALAPPDATA ?? process.env.HOME ?? process.env.TMPDIR ?? '/tmp';
-  return resolve(localAppData, 'trilc', 'project-registry.json');
+  return resolve(localAppData, 'trirlc', 'project-registry.json');
 }
 
 // ── ProjectRegistry ──
@@ -109,7 +109,7 @@ export class ProjectRegistry {
       raw = await readFile(this.registryPath, 'utf-8');
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error(`[trilc:project] registry load access failed: ${(err as Error).message}`);
+        console.error(`[trirlc:project] registry load access failed: ${(err as Error).message}`);
       }
       this.cache = defaultRegistryFile();
       return this.cache;
@@ -118,7 +118,7 @@ export class ProjectRegistry {
     try {
       parsed = JSON.parse(raw) as Partial<ProjectRegistryFile>;
     } catch (err) {
-      console.error(`[trilc:project] registry parse failed — default frame: ${(err as Error).message}`);
+      console.error(`[trirlc:project] registry parse failed — default frame: ${(err as Error).message}`);
       this.cache = defaultRegistryFile();
       return this.cache;
     }
@@ -154,7 +154,7 @@ export class ProjectRegistry {
         await this.persist(this.cache);
       } catch (err) {
         // 清理持久失败不阻塞读取（内存态已清理；下次读重试）
-        console.error(`[trilc:project] lazy cleanup persist failed: ${(err as Error).message}`);
+        console.error(`[trirlc:project] lazy cleanup persist failed: ${(err as Error).message}`);
       }
     }
     return this.cache;
@@ -248,7 +248,7 @@ export class ProjectRegistry {
         } else {
           dirty = true;
           console.log(
-            `[trilc:project] registry lazy cleanup: dropped ghost entry ${wt.path}（磁盘资产保留，可重新认领）`,
+            `[trirlc:project] registry lazy cleanup: dropped ghost entry ${wt.path}（磁盘资产保留，可重新认领）`,
           );
         }
       }

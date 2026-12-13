@@ -71,6 +71,6 @@ export function loadProfile(): TriRLCProfile {
     return { ...DEVELOPMENT_PROFILE };
   }
   // Unknown profile value: warn and fall back to development
-  console.warn(`[trilc:profile] unknown TRILC_PROFILE="${env}", falling back to development`);
+  console.warn(`[trirlc:profile] unknown TRILC_PROFILE="${env}", falling back to development`);
   return { ...DEVELOPMENT_PROFILE };
 }

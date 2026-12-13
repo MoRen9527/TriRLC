@@ -6,7 +6,10 @@
 //     （非 fork=续写原盘档·会话历史 agent-core session-history JSONL）
 //   - 协议：stdin user 信封 → stdout system/init·assistant·result（非 JSON 行容忍跳过）
 //   - 回执：result 行的 result 字段=本回合 reply（assistant 最终文本）
-// v1 范围外：主动健康巡检（等 TOS watcher）、并发队列（busy 拒绝即回 error result）。
+// B4·BN1（2026-12-13 TOS-b4 派工）：会话可靠性四件——①sessionId 落盘续档（T-01）
+// ②单飞闸 seat_busy（T-02·管理器层第二道·CLI 内层 busy 拒为第一道）③waiter 绑定本轮
+// （T-03·广播形退役）④超时 interrupt→宽限→kill 硬清（T-04）。
+// v1 范围外：主动健康巡检（等 TOS watcher）。
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -33,12 +36,23 @@ export interface SeatRuntimeState {
   lastError?: string;
 }
 
+// B4·BN1（T-03 系防串轮/T-02 单飞）：waiter 绑定本轮形——任一时刻至多一轮 in-flight
+// （busyTurn），waiter 持 turnId 且回复只 resolve 本轮 waiter（广播形退役=串轮结构性消除；
+// CLI 内层 busy 拒已是第一道防线·管理器层单飞闸=第二道）。
+export interface TurnWaiter {
+  turnId: string;
+  resolve: (r: { ok: boolean; reply: string; sessionId?: string; error?: string }) => void;
+  timer: NodeJS.Timeout;
+  graceTimer?: NodeJS.Timeout;
+  settled: boolean;
+}
+
 interface SeatProc {
   child: ChildProcessWithoutNullStreams;
   def: SeatDefinition;
   sessionId?: string;
   lastAssistant: string;
-  waiters: Array<{ resolve: (r: { ok: boolean; reply: string; sessionId?: string; error?: string }) => void; timer: NodeJS.Timeout }>;
+  busyTurn: TurnWaiter | null;
   restarts: number;
   lastError?: string;
 }
@@ -71,6 +85,32 @@ function dataDir(): string {
 
 function rosterPath(): string {
   return join(dataDir(), 'seats-rlocal.json');
+}
+
+// ── B4·BN1①（T-01）：sessionId 落盘续档——daemon 崩溃/重启后 resume 断档防线。
+// proc.sessionId 纯内存态的缺陷=重启后 Map 清零→deliver 拿不到 resumeId→--resume 缺席
+// 新开会话（历史断档）。落盘形=<dataDir>/daemon/seat-sessions.json {seat: sessionId}；
+// 写=init 行到时持久化；读=deliver 拉起时回读。读写全程 try/catch 零阻断（坏档=退化
+// 现役形新开会话·不拖垮 deliver）。
+function sessionStorePath(): string {
+  return join(dataDir(), 'daemon', 'seat-sessions.json');
+}
+
+export function loadSessionStore(): Record<string, string> {
+  try {
+    const doc = JSON.parse(readFileSync(sessionStorePath(), 'utf-8')) as Record<string, string>;
+    return doc && typeof doc === 'object' ? doc : {};
+  } catch { return {}; }
+}
+
+export function persistSessionId(seat: string, sessionId: string): void {
+  try {
+    const store = loadSessionStore();
+    if (store[seat] === sessionId) return;
+    store[seat] = sessionId;
+    mkdirSync(dirname(sessionStorePath()), { recursive: true });
+    writeFileSync(sessionStorePath(), JSON.stringify(store, null, 2) + '\n', 'utf-8');
+  } catch { /* 落盘面零阻断（T-01 防线尽力形·失败=退化内存态） */ }
 }
 
 function loadRoster(): SeatDefinition[] {
@@ -130,7 +170,7 @@ export class SeatSessionManager {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     }) as ChildProcessWithoutNullStreams;
-    const proc: SeatProc = { child, def, sessionId: resumeId, lastAssistant: '', waiters: [], restarts: resumeId ? 1 : 0 };
+    const proc: SeatProc = { child, def, sessionId: resumeId, lastAssistant: '', busyTurn: null, restarts: resumeId ? 1 : 0 };
     (child as unknown as { startedAtMs?: number }).startedAtMs = Date.now();
     try {
       const logDir = join(dataDir(), 'daemon');
@@ -152,6 +192,7 @@ export class SeatSessionManager {
       if (!obj) return;
       if (obj.type === 'system' && obj.subtype === 'init' && typeof obj.session_id === 'string') {
         proc.sessionId = obj.session_id;
+        persistSessionId(def.seat, obj.session_id); // BN1①：sessionId 落盘续档
         return;
       }
       if (obj.type === 'assistant') {
@@ -164,10 +205,7 @@ export class SeatSessionManager {
         const reply = typeof obj.result === 'string' ? obj.result : proc.lastAssistant;
         const isError = obj.is_error === true;
         const errDetail = (typeof obj.error === 'string' && obj.error) || (isError ? proc.lastError : undefined);
-        for (const w of proc.waiters.splice(0)) {
-          clearTimeout(w.timer);
-          w.resolve({ ok: !isError, reply, sessionId: proc.sessionId, error: isError ? (errDetail ?? reply ?? 'turn failed') : undefined });
-        }
+        settleTurn(proc, { ok: !isError, reply, sessionId: proc.sessionId, error: isError ? (errDetail ?? reply ?? 'turn failed') : undefined });
         return;
       }
     });
@@ -184,24 +222,28 @@ export class SeatSessionManager {
         const logDir = join(dataDir(), 'daemon');
         appendFileSync(join(logDir, `seat-${def.seat}.log`), `[lifecycle] exit at ${new Date().toISOString()}\n`, { encoding: 'utf-8' });
       } catch { /* 日志面零阻断 */ }
-      for (const w of proc.waiters.splice(0)) {
-        clearTimeout(w.timer);
-        w.resolve({ ok: false, reply: '', sessionId: proc.sessionId, error: `seat ${def.seat} process exited` });
-      }
-      this.procs.delete(def.seat); // 懒重连：下次 deliver 时 --resume 重拉
+      settleTurn(proc, { ok: false, reply: '', sessionId: proc.sessionId, error: `seat ${def.seat} process exited` });
+      this.procs.delete(def.seat); // 懒重连：下次 deliver 时 --resume 重拉（sessionId 已落盘·续档不丢）
     });
     this.procs.set(def.seat, proc);
     return proc;
   }
 
-  /** 投递一回合（懒拉起·串行等待 result）。 */
+  /** 投递一回合（懒拉起·单飞闸·超时 interrupt→kill 梯）。 */
   async deliver(seat: string, message: string, timeoutMs = 300_000): Promise<{ ok: boolean; reply: string; sessionId?: string; error?: string }> {
     const def = this.roster().find((d) => d.seat === seat);
     if (!def) return { ok: false, reply: '', error: `seat_not_found:${seat}` };
     let proc = this.procs.get(seat);
     if (!proc || proc.child.exitCode !== null || proc.child.killed) {
-      proc = this.spawnSeat(def, proc?.sessionId); // 崩溃重连=--resume 续档
+      // BN1①（T-01）：崩溃重连 resumeId=内存态优先·落盘档兜底（daemon 重启 Map 空形）
+      proc = this.spawnSeat(def, proc?.sessionId ?? loadSessionStore()[seat]);
     }
+    // BN1②（T-02）：单飞闸——在途轮未结清=显式拒（不排队不写 stdin；CLI 内层 busy 拒
+    // 是第一道防线·此处管理器层拒=第二道·双层）。并发第二请求即回 seat_busy。
+    if (proc.busyTurn) {
+      return { ok: false, reply: '', sessionId: proc.sessionId, error: `seat_busy:${seat}` };
+    }
+    const turnId = randomUUID();
     const envelope = JSON.stringify({
       type: 'user',
       message: { role: 'user', content: message },
@@ -209,14 +251,9 @@ export class SeatSessionManager {
       parent_tool_use_id: null,
     }) + '\n';
     return await new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        for (const w of proc.waiters.splice(0)) {
-          clearTimeout(w.timer);
-          w.resolve({ ok: false, reply: '', sessionId: proc.sessionId, error: `seat ${seat} turn timeout (${timeoutMs}ms)` });
-        }
-      }, timeoutMs);
-      const waiter = { resolve, timer };
-      proc.waiters.push(waiter);
+      const waiter: TurnWaiter = { turnId, resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
+      waiter.timer = setTimeout(() => onTurnTimeout(proc!, waiter, timeoutMs), timeoutMs);
+      proc.busyTurn = waiter; // BN1③（T-03）：本轮唯一绑定
       proc.child.stdin.write(envelope);
     });
   }
@@ -228,6 +265,40 @@ export class SeatSessionManager {
     try { p.child.stdin.end(); } catch { /* already closed */ }
     setTimeout(() => { try { p.child.kill(); } catch { /* gone */ } }, 5000);
   }
+}
+
+// ── B4·BN1③/T-03：本轮唯一 waiter 结清（幂等·清 timer/grace·释放 busyTurn）。
+// 无 busyTurn 时的迟到 result（旧轮残响/CLI 主动 error）=无主→忽略不广播（串轮防线）。
+export type TurnResult = { ok: boolean; reply: string; sessionId?: string; error?: string };
+export function settleTurn(proc: SeatProc, result: TurnResult): void {
+  const w = proc.busyTurn;
+  if (!w || w.settled) return;
+  w.settled = true;
+  clearTimeout(w.timer);
+  if (w.graceTimer) clearTimeout(w.graceTimer);
+  proc.busyTurn = null;
+  w.resolve(result);
+}
+
+// ── B4·BN1④/T-04：超时 interrupt→宽限→kill 硬清梯。
+// 1) timer 到→stdin 写 interrupt 帧（CLI turnAbortRef.abort()·control_response success 回）
+// 2) 宽限窗 5s：interrupt 后 CLI 不保证回 result（abort 直退形）——仍 in-flight=kill 进程
+//    （卡死会话硬清·exit handler 兜底续档懒重连）+waiter 显式结清（不依赖 exit 时序）。
+const INTERRUPT_GRACE_MS = 5_000;
+export function onTurnTimeout(proc: SeatProc, waiter: TurnWaiter, timeoutMs: number, graceMs: number = INTERRUPT_GRACE_MS): void {
+  if (proc.busyTurn !== waiter || waiter.settled) return;
+  try {
+    proc.child.stdin.write(JSON.stringify({
+      type: 'control_request',
+      request_id: waiter.turnId,
+      request: { subtype: 'interrupt' },
+    }) + '\n');
+  } catch { /* stdin 已闭→宽限 kill 兜底 */ }
+  waiter.graceTimer = setTimeout(() => {
+    if (proc.busyTurn !== waiter || waiter.settled) return;
+    try { proc.child.kill(); } catch { /* gone */ }
+    settleTurn(proc, { ok: false, reply: '', sessionId: proc.sessionId, error: `seat_interrupt_timeout_killed:${proc.def.seat} (turn exceeded ${timeoutMs}ms+${INTERRUPT_GRACE_MS}ms grace)` });
+  }, graceMs);
 }
 
 let _instance: SeatSessionManager | null = null;

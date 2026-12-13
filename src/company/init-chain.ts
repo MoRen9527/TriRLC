@@ -184,7 +184,7 @@ export class InitChain {
       raw = await readFile(this.statePath, 'utf-8');
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error(`[trilc:init] init-chain load access failed: ${(err as Error).message}`);
+        console.error(`[trirlc:init] init-chain load access failed: ${(err as Error).message}`);
       }
       this.cache = defaultChainFile();
       return this.cache;
@@ -206,17 +206,17 @@ export class InitChain {
       try {
         await access(corruptPath);
         console.error(
-          `[trilc:init] init-chain.json parse failed (existing ${corruptPath} kept): ${(err as Error).message}`,
+          `[trirlc:init] init-chain.json parse failed (existing ${corruptPath} kept): ${(err as Error).message}`,
         );
       } catch {
         try {
           await copyFile(this.statePath, corruptPath);
           console.error(
-            `[trilc:init] init-chain.json parse failed — copied to ${corruptPath}: ${(err as Error).message}`,
+            `[trirlc:init] init-chain.json parse failed — copied to ${corruptPath}: ${(err as Error).message}`,
           );
         } catch (backupErr) {
           console.error(
-            `[trilc:init] init-chain.json parse failed (corrupt backup failed too): ${(err as Error).message} / ${(backupErr as Error).message}`,
+            `[trirlc:init] init-chain.json parse failed (corrupt backup failed too): ${(err as Error).message} / ${(backupErr as Error).message}`,
           );
         }
       }
@@ -491,7 +491,7 @@ export class InitChain {
           await import('node:fs/promises').then(({ unlink }) => unlink(f));
           cleared.push(f);
         } else {
-          console.log(`[trilc:init] reset: 保留（非占位，真实内容）: ${f}`);
+          console.log(`[trirlc:init] reset: 保留（非占位，真实内容）: ${f}`);
         }
       } catch { /* 文件不存在 → 跳过 */ }
     }

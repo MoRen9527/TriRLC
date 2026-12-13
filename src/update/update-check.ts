@@ -117,17 +117,17 @@ async function fetchLatestRelease(
     });
 
     if (res.status === 404) {
-      console.warn(`[trilc:update] No releases found for ${repo}`);
+      console.warn(`[trirlc:update] No releases found for ${repo}`);
       return { ok: false, reason: 'not_found' };
     }
     if (res.status === 403 || !res.ok) {
-      console.warn(`[trilc:update] GitHub API returned ${res.status} for ${repo}`);
+      console.warn(`[trirlc:update] GitHub API returned ${res.status} for ${repo}`);
       return { ok: false, reason: 'api_error' };
     }
 
     const data = await res.json() as GitHubRelease;
     if (data.draft) {
-      console.warn('[trilc:update] Latest release is a draft, skipping');
+      console.warn('[trirlc:update] Latest release is a draft, skipping');
       return { ok: false, reason: 'draft' };
     }
 
@@ -135,7 +135,7 @@ async function fetchLatestRelease(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg !== 'The operation was aborted') {
-      console.warn(`[trilc:update] Fetch failed: ${msg}`);
+      console.warn(`[trirlc:update] Fetch failed: ${msg}`);
     }
     return { ok: false, reason: 'api_error' };
   } finally {
@@ -176,8 +176,8 @@ function compareVersionSegments(a: string, b: string): number {
   const segsA = parseVersionSegments(a);
   const segsB = parseVersionSegments(b);
   if (!segsA || !segsB) {
-    if (!segsA) console.warn(`[trilc:update] Unparseable version: "${a}"`);
-    if (!segsB) console.warn(`[trilc:update] Unparseable version: "${b}"`);
+    if (!segsA) console.warn(`[trirlc:update] Unparseable version: "${a}"`);
+    if (!segsB) console.warn(`[trirlc:update] Unparseable version: "${b}"`);
     return 0;
   }
 
@@ -340,8 +340,8 @@ export function startUpdateCheckLoop(
     try {
       const info = await getUpdateStatus(options, true);
       if (info.updateAvailable) {
-        console.log(`[trilc:update] Update available: ${info.currentVersion} → ${info.latestVersion}`);
-        console.log(`[trilc:update] Download: ${info.releaseUrl}`);
+        console.log(`[trirlc:update] Update available: ${info.currentVersion} → ${info.latestVersion}`);
+        console.log(`[trirlc:update] Download: ${info.releaseUrl}`);
         if (onUpdateAvailable) onUpdateAvailable(info);
       }
     } catch {
