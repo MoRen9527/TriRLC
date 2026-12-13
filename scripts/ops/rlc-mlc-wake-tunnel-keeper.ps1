@@ -22,7 +22,8 @@ function ProbeDaemon {
   return $null
 }
 function TunnelSshAlive {
-  $hit = Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '18713:127\.0\.0\.1:8713' -and $_.CommandLine -match '18711:127\.0\.0\.1:8711' }
+  # 正则收紧（2026-12-13 急修实锚：TCOS tunnel 同含 18713/18711 串→假阳判活→wake-tunnel 静默死）——host 串三重 AND
+  $hit = Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '18713:127\.0\.0\.1:8713' -and $_.CommandLine -match '18711:127\.0\.0\.1:8711' -and $_.CommandLine -match 'sg-ecs-server' }
   return ($null -ne $hit)
 }
 # 幂等守（TN1 2026-12-12·CTO 裁正形：schtasks 高频触发·已有实例在即跳过）
@@ -38,7 +39,7 @@ while ($true) {
     # B6-1 告警门（2026-12-13）：断隧道自动重建=ALERT 行前缀（log 守形消费面+告警一次/事件形）
     Log "ALERT tunnel down (ssh=missing daemon=$daemonCode) - respawning ssh"
     # exact-match kill: only our own forward arg, never bod-dsh-tunnel (18790/18791) or others
-    Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '18713:127\.0\.0\.1:8713' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '18713:127\.0\.0\.1:8713' -and $_.CommandLine -match 'sg-ecs-server' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Process -WindowStyle Hidden -FilePath 'ssh' -ArgumentList '-N','-R','18713:127.0.0.1:8713','-R','18711:127.0.0.1:8711','sg-ecs-server','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3','-o','ExitOnForwardFailure=yes','-o','StrictHostKeyChecking=accept-new'
     Start-Sleep -Seconds 15
   } else {
