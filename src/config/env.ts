@@ -98,6 +98,15 @@ function loadEnvFileFallback(): void {
 
 loadEnvFileFallback();
 
+// ── S-P3 token 单源（B9-1·B1 P1-1 COS_HANDLE 单源同族形）──
+// 真源序（兜底三律）: ①显式进程 env（启动器/HKCU 遗传——唯一权威写面）
+//                    ②.env 档 fallback（loadEnvFileFallback 已并入·不覆盖已存在=双源序单面化）
+// 读点全走本函数——缺省空串由调用方 fail-closed（cli configRequest 401 形先例）。
+// 双真源勘定（分诊卷 S-P3）: HKCU/启动器 env 与 .env 档两面——本函数后唯一读面=process.env 终值。
+export function getDaemonToken(): string {
+  return process.env.TRILC_INTERNAL_TOKEN ?? '';
+}
+
 function resolveFromWorkspace(): string {
   // Check env var first
   if (process.env.TRICOMPANY_SOURCE_PATH) return process.env.TRICOMPANY_SOURCE_PATH;

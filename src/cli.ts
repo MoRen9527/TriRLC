@@ -3,6 +3,7 @@
 // Provides start/stop/status/run commands for the TriRLC daemon.
 // CTO-008-P P.1: CLI entry point for PC desktop packaging.
 
+import { getDaemonToken } from './config/env.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { resolve, dirname, join } from 'node:path';
 import { mkdirSync, openSync } from 'node:fs';
@@ -570,7 +571,7 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   const notificationMessages: Array<{ role: 'assistant'; content: string }> = [];
   try {
     const notifUrl = `http://127.0.0.1:${port}/internal/v1/notifications`;
-    const notifRes = await fetch(notifUrl);
+    const notifRes = await fetch(notifUrl, { headers: { 'x-internal-token': getDaemonToken() } });
     const notifJson = await notifRes.json() as { ok?: boolean; notifications?: Array<{ title: string; body?: string }> };
     if (notifJson.ok && notifJson.notifications?.length) {
       for (const n of notifJson.notifications) {
@@ -590,7 +591,7 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
     let seeded = false;
     try {
       const fetchUrl = `http://127.0.0.1:${port}/internal/v1/sessions/${resume}`;
-      const res = await fetch(fetchUrl);
+      const res = await fetch(fetchUrl, { headers: { 'x-internal-token': getDaemonToken() } });
       const json = await res.json() as { ok: boolean; session?: { id: string }; messages?: Array<{ role: string; content: string | null }> };
       if (json.ok && json.messages) {
         const msgs = json.messages
@@ -637,6 +638,20 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   // 结构化 init 流程取代叙事 auto-resume（同 release 一次性，无并存期）。
 
   // i2-2 §四.2：chat 模式启动时 chain/status 呈初始化阶段 → init 模式文本化
+  // M4.5 契约人格注入（CEO「载入的不是 cos 系统提示词」实锚）：--agent 只跳过
+  // init 不够——contract systemPrompt 必须经 resumeOpts.systemPrompt 注入 TUI
+  // （loadSession 无 systemPrompt 时 App 兜底消费，REQ-013 通道复用）。
+  if (agent) {
+    try {
+      const { getContractResolver } = await import('./config/contract-resolver.js');
+      const { readEnv } = await import('./config/env.js');
+      const resolver = getContractResolver(readEnv().tricompanySourcePath);
+      await resolver.loadAll();
+      const sp = resolver.getSystemPrompt(agent);
+      if (sp) resumeOpts = { ...(resumeOpts ?? {}), systemPrompt: sp };
+    } catch { /* 契约人格注入失败不阻 TUI（daemon 默认人格兜底） */ }
+  }
+
   // 流程（编号多选 + 命名问答 + 汇总确认 + assemble 提交）。员工 --agent 会话
   // 路径不动；流程只渲染 + 发 daemon 端点指令（零本地执行）。
   if (!agent) {
@@ -882,7 +897,7 @@ function resolveDaemonConfig(port: number): TriRLCDaemonServiceConfig {
 async function configRequest(port: number, method: string, path: string, body?: unknown): Promise<Record<string, unknown>> {
   // P0 安全门契约（fail-closed）：daemon 要求 X-Internal-Token；cronRequest 先例
   // 未带 token（族外既有缺口，候修不属本席）——本命令族按门契约带。
-  const token = process.env.TRILC_INTERNAL_TOKEN ?? '';
+  const token = getDaemonToken();
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (token) headers['x-internal-token'] = token;
   const res = await fetch(`http://127.0.0.1:${port}${path}`, {
@@ -983,7 +998,7 @@ async function cronRequest(port: number, method: string, path: string, body?: un
   // F-2 同漏即同修（CEO 2026-09-29 22:05 直令；镜像分叉防复踩——本函数与
   // TriMLC cronRequest 逐字同构同漏，勘钉 2026-09-29 上午在案）：与 configRequest
   // 同构带 X-Internal-Token，daemon /internal/v1/cron/* 门 fail-closed。
-  const token = process.env.TRILC_INTERNAL_TOKEN ?? '';
+  const token = getDaemonToken();
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (token) headers['x-internal-token'] = token;
   const options: RequestInit = {

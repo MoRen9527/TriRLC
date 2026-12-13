@@ -18,6 +18,7 @@ import { join, dirname } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { TriRLCEnv } from '../config/env.js';
+import { getDaemonToken } from '../config/env.js';
 import { resolveWeeklyPlaneRoot } from '../project/weekly-plane-root.js';
 import { agentLoop, register as registerTool, canUseTool } from '@tricompany/agent-core';
 import type { AgentEvent, AgentLoopOptions, AgentLoopDeps } from '@tricompany/agent-core';
@@ -1958,7 +1959,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
         // X-Internal-Token 认证门（fail-closed）：参照 TriMMC 的实现是「未配置
         // 即放行」的兼容变体；本面有三条任意命令执行通道，缺省必须全拒。
         // token 于请求期读取（不缓存启动快照），支持运行中注入测试。
-        const gateInternalToken = process.env.TRILC_INTERNAL_TOKEN ?? '';
+        const gateInternalToken = getDaemonToken();
         const gateSuppliedToken = extractInternalToken(req.headers);
         if (!gateInternalToken) {
           res.writeHead(401, { 'content-type': 'application/json' });
