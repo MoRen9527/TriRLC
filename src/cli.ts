@@ -69,7 +69,7 @@ Options:
 }
 
 // ── Argument parsing ──
-export function parseArgs(args: string[]): { command: string; port: number; serviceName: string; displayName: string; agent?: string; resume?: string; listSessions?: boolean; permissionMode?: string; allowRules?: string[]; denyRules?: string[]; addDirs?: string[]; printMode?: boolean; acp?: boolean; headless?: boolean; headlessSessionId?: string; headlessFork?: boolean; headlessTimeoutMs?: number; headlessName?: string } {
+export function parseArgs(args: string[]): { command: string; port: number; serviceName: string; displayName: string; agent?: string; resume?: string; listSessions?: boolean; permissionMode?: string; allowRules?: string[]; denyRules?: string[]; addDirs?: string[]; printMode?: boolean; acp?: boolean; bod?: boolean; bodUrl?: string; bodToken?: string; headless?: boolean; headlessSessionId?: string; headlessFork?: boolean; headlessTimeoutMs?: number; headlessName?: string } {
   const command = args[0] ?? 'help';
   let port = DEFAULT_PORT;
   let serviceName = DEFAULT_SERVICE_NAME;
@@ -79,6 +79,9 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
   let listSessions = false;
   let permissionMode: string | undefined;
   let acp = false;
+  let bod = false;
+  let bodUrl: string | undefined;
+  let bodToken: string | undefined;
   let headless = false;
   let headlessSessionId: string | undefined;
   let headlessFork = false;
@@ -123,9 +126,20 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
       listSessions = true;
     } else if (args[i] === '--acp') {
       // D' 段 1: TUI 后端切 ACP 子进程面 (dsh --profile acp) —— 纯新增分支,
-      // 缺省 useChat (daemon 8711 Anthropic 面) 不动。ACP 面段落 resume 由
-      // dsh session/list 自管, --resume 与 --acp 并给时以 ACP 自管为准。
+      // 缺省 useChat (daemon 8711 Anthropic 面) 不动。
+      // M-10（B10-2 v1.1·负路径三项·W1-3）: --acp 与 --resume 并给=启动即报错
+      // （禁 --acp 直 resume——会话属主形勘正·原「以 ACP 自管为准」静默形退役）。
       acp = true;
+    } else if (args[i] === '--bod') {
+      // W1-3（B10 C4·设计卷 §三）: --bod = BOD 中继面（r-ink-tui+ACP 后端+socket 传输
+      // WebSocketTransport·零本地 spawn dsh acp 直连=生产红线）。
+      bod = true;
+    } else if (args[i] === '--bod-url' && args[i + 1]) {
+      bodUrl = args[i + 1];
+      i++;
+    } else if (args[i] === '--bod-token' && args[i + 1]) {
+      bodToken = args[i + 1];
+      i++;
     } else if (args[i] === '--headless') {
       // M4.5（CEO 令 2026-12-12 02:33）：R 本地域接线面——trirlc chat 常驻
       // stream-json 席位会话（claude agent sdk 方式自研形·TOS bridge 拉起）。
@@ -164,7 +178,21 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
     process.exit(1);
   }
 
-  return { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName };
+  // ── C4/M-10 负路径三断言（W1-3·B10-2 v1.1·startup 断言形=启动即报错非静默忽略）──
+  if (bod && resume) {
+    console.error('[trirlc] --bod 禁种子 resume：会话属主=常驻 dsh（J9 裁②·中继单写入）——--resume 与 --bod 不可并给。');
+    process.exit(1);
+  }
+  if (bod && headlessFork) {
+    console.error('[trirlc] --bod 禁 --fork-session：接入不复制不 fork（UX4 硬门·会话属主=常驻 dsh）。');
+    process.exit(1);
+  }
+  if (acp && resume) {
+    console.error('[trirlc] --acp 禁 --resume 直 resume（M-10 负路径三项·B10-2 v1.1）：ACP 面会话属主=dsh 子进程自管，直 resume 破属主形——--resume 与 --acp 不可并给。');
+    process.exit(1);
+  }
+
+  return { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp, bod, bodUrl, bodToken, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName };
 }
 
 // ── Process identity (REQ-018) ──
@@ -498,7 +526,7 @@ async function cmdRun(port: number, permissionMode?: string, allowRules?: string
 
 // ── TUI Chat command ──
 
-async function cmdChat(port: number, agent?: string, resume?: string, permissionMode?: string, allowRules?: string[], denyRules?: string[], addDirs?: string[], printMode?: boolean, acp?: boolean, headless?: boolean, headlessSessionId?: string, headlessFork?: boolean, headlessTimeoutMs?: number, headlessName?: string): Promise<void> {
+async function cmdChat(port: number, agent?: string, resume?: string, permissionMode?: string, allowRules?: string[], denyRules?: string[], addDirs?: string[], printMode?: boolean, acp?: boolean, headless?: boolean, headlessSessionId?: string, headlessFork?: boolean, headlessTimeoutMs?: number, headlessName?: string, bod?: boolean, bodUrl?: string, bodToken?: string): Promise<void> {
   // M4.5: --headless = 常驻 stream-json 席位会话（TOS bridge 拉起·claude agent sdk
   // 方式自研形）。daemon ensure 链全跳（in-process agentLoop·session-history 直落盘）。
   if (headless) {
@@ -519,6 +547,21 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   // 依赖 (useAcpSession 生命周期自管: list→resume/new→close)。TUI 启动段两面共享。
   if (acp) {
     return await startChatTui(agent, [], undefined, true);
+  }
+
+  // W1-3（B10 C4）: --bod = BOD 中继面 —— 零本地 spawn dsh acp 直连（生产红线·B10-2
+  // v1.1 W1 段）：r-ink-tui+ACP 后端+WebSocketTransport（C3）→ TOS BOD 中继（W2 建面）。
+  if (bod) {
+    // 兜底三律: url 供值序=显式 --bod-url > env TRLC_BOD_RELAY_URL——缺=拒启（fail-closed·
+    // 零硬编码兜底——中继落点 W2 定形前零预置面）。
+    const relayUrl = bodUrl ?? process.env.TRLC_BOD_RELAY_URL?.trim();
+    if (!relayUrl) {
+      console.error('[trirlc] --bod 拒启：中继 url 缺省——显式传 --bod-url <ws://host:port/path> 或设 env TRLC_BOD_RELAY_URL（兜底三律 fail-closed·中继落点 W2 定形）。');
+      process.exit(1);
+    }
+    // token 供值序=显式 --bod-token > env TRLC_BOD_RELAY_TOKEN（B1 门注入点·缺=无 auth 帧零行为）。
+    const relayToken = bodToken ?? process.env.TRLC_BOD_RELAY_TOKEN?.trim();
+    return await startChatTui(agent, [], undefined, false, { url: relayUrl, ...(relayToken ? { token: relayToken } : {}) });
   }
 
   // Step 1: healthz check
@@ -689,6 +732,7 @@ async function startChatTui(
   notificationMessages: Array<{ role: 'assistant'; content: string }>,
   resumeOpts: { sessionId?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }>; systemPrompt?: string } | undefined,
   acp: boolean,
+  bodRelay?: { url: string; token?: string },
 ): Promise<void> {
   if (agent) console.log(`[trirlc] agent: ${agent}`);
   try {
@@ -701,7 +745,12 @@ async function startChatTui(
     // D' 段 1: 后端选择点 (架构稿裁决②) —— --acp 切 useAcpSession, 缺省
     // useChat 不动 (现役链路零回归); ACP 面段落 resume 由 dsh 自管, daemon
     // resumeOpts 只在 daemon 面生效。
-    const startOpts = acp ? { ...opts, backend: 'acp' as const } : opts;
+    const startOpts = acp
+      ? { ...opts, backend: 'acp' as const }
+      : bodRelay
+        // W1-3: --bod → useAcpSession bodMode（WebSocketTransport·bodRelay 透传）
+        ? { ...opts, backend: 'bod' as const, bodRelay }
+        : opts;
     const root = await startTUI(startOpts, { current: null });
     await root.waitUntilExit();
       // 2026-08-16 CEO UX：/exit 花屏——退出时 ANSI 清屏 + 光标复位（Ink 残留边框清理）
@@ -1472,7 +1521,7 @@ async function runModelCommand(restArgs: string[], port: number): Promise<void> 
 }
 
 // ── Entry ──
-const { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName } = parseArgs(process.argv.slice(2));
+const { command, port, serviceName, displayName, agent, resume, listSessions, permissionMode, allowRules, denyRules, addDirs, printMode, acp, bod, bodUrl, bodToken, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName } = parseArgs(process.argv.slice(2));
 
 (async () => {
   // 正名过渡期（范围④）：旧名调用→单行弃用引导（stderr，不阻塞），随后照常执行。
@@ -1505,7 +1554,7 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
       await cmdRun(port, permissionMode, allowRules, denyRules, addDirs, printMode);
       break;
     case 'chat':
-      await cmdChat(port, agent, resume, permissionMode, allowRules, denyRules, addDirs, printMode, acp, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName);
+      await cmdChat(port, agent, resume, permissionMode, allowRules, denyRules, addDirs, printMode, acp, headless, headlessSessionId, headlessFork, headlessTimeoutMs, headlessName, bod, bodUrl, bodToken);
       break;
     case 'company': {
       // REQ-017: debug reset — wipe company state + workspace skeleton for re-onboarding
