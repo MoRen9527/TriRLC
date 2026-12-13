@@ -31,12 +31,12 @@ export class LocalRuntimeDaemon {
   async start(): Promise<void> {
     this.running = true;
     await this.node.heartbeat();
-    console.log(`[trilc] daemon started for ${this.env.nodeId}`);
+    console.log(`[trirlc] daemon started for ${this.env.nodeId}`);
   }
 
   async stop(): Promise<void> {
     this.running = false;
-    console.log(`[trilc] daemon stopped (${this.tasks.size} task(s) tracked)`);
+    console.log(`[trirlc] daemon stopped (${this.tasks.size} task(s) tracked)`);
   }
 
   get isRunning(): boolean {
@@ -52,7 +52,7 @@ export class LocalRuntimeDaemon {
 
     // Fire-and-forget execution (caller uses TaskRuntime for status)
     this.executeTask(task, runtime).catch((err) => {
-      console.error(`[trilc] task ${task.taskId} failed`, err);
+      console.error(`[trirlc] task ${task.taskId} failed`, err);
       runtime.markFailed();
     });
 
@@ -122,7 +122,7 @@ export class LocalRuntimeDaemon {
 
       runtime.markSucceeded();
     } catch (err) {
-      console.error(`[trilc] task ${task.taskId} execution error`, err);
+      console.error(`[trirlc] task ${task.taskId} execution error`, err);
       runtime.markFailed();
     }
   }

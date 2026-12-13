@@ -1,4 +1,4 @@
-// ── Init CLI Text Flow（i2-1 拆解 §四.2：trilc chat 文本化）──
+// ── Init CLI Text Flow（i2-1 拆解 §四.2：trirlc chat 文本化）──
 // chat 模式启动时 chain/status 呈初始化阶段 → 文本化流程：
 //   selfcheck 诊断卡（blocked 置顶 + 组合规则注记）→ 可选触发自检 →
 //   onboarding：岗位编号多选（默认勾选 D1 五岗）→ CEO 名/员工名问答（REQ-016
@@ -152,7 +152,7 @@ async function ask(question: string, opts?: { watchChain?: { port: number; skipS
           const r = await getJson<ChainStatusPayload>(opts.watchChain!.port, '/internal/v1/init/chain/status', 4000);
           const cs = r.json?.chainState;
           if (cs && !skip.has(cs)) {
-            console.log('\n[trilc:init] 检测到另一入口已推进链（→' + cs + '）— 自动衔接…');
+            console.log('\n[trirlc:init] 检测到另一入口已推进链（→' + cs + '）— 自动衔接…');
             finish('__CHAIN_ADVANCED__');
           }
         } catch { /* daemon 暂不可达忽略 */ }
@@ -183,7 +183,7 @@ function renderSelfcheckCard(selfcheck: NonNullable<ChainStatusPayload['phaseDet
   const summary = selfcheck?.summary ?? '（未运行）';
   const runId = selfcheck?.runId ? `（runId=${selfcheck.runId}）` : '';
   return [
-    `[trilc:init] 自检状态：${summary}${runId}`,
+    `[trirlc:init] 自检状态：${summary}${runId}`,
     ...lines,
   ].join('\n');
 }
@@ -206,11 +206,11 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
 
   let ceoName = progress?.ceoName?.trim() ?? '';
   if (ceoName) {
-    console.log(`[trilc:init] 断点续跑：CEO 已作答（${ceoName}），不再重复提问`);
+    console.log(`[trirlc:init] 断点续跑：CEO 已作答（${ceoName}），不再重复提问`);
   } else {
     ceoName = await ask('请问您的名字？（您将是公司的 CEO）> ');
     if (!ceoName) {
-      console.log('[trilc:init] 名字必填 — 未作答，返回聊天。');
+      console.log('[trirlc:init] 名字必填 — 未作答，返回聊天。');
       return { outcome: 'error', detail: 'ceoName required' };
     }
     await postJson(port, '/internal/v1/init/onboarding/progress', { step: 'name', ceoName });
@@ -219,9 +219,9 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
   // 岗位编号多选（默认勾选 = D1 DEFAULT_SELECTED_ROLES 五岗；≥1 岗可开张）
   let selectedIds: string[] = progress?.selectedRoles ?? [];
   if (selectedIds.length > 0) {
-    console.log(`[trilc:init] 断点续跑：岗位已选（${selectedIds.join(', ')}），不再重复提问`);
+    console.log(`[trirlc:init] 断点续跑：岗位已选（${selectedIds.join(', ')}），不再重复提问`);
   } else {
-    console.log('\n[trilc:init] 请选择要启用的岗位（标准岗位目录；推荐至少 5 岗，含治理角色）：');
+    console.log('\n[trirlc:init] 请选择要启用的岗位（标准岗位目录；推荐至少 5 岗，含治理角色）：');
     roles.forEach((r, i) => {
       const gov = r.isGovernance ? '（治理）' : '';
       const def = r.defaultSelected ? ' *默认' : '';
@@ -242,7 +242,7 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
       selectedIds = picked;
     }
     if (selectedIds.length < 1) {
-      console.log('[trilc:init] 至少选择 1 个岗位（A4 0 人拦截）— 未作答，返回聊天。');
+      console.log('[trirlc:init] 至少选择 1 个岗位（A4 0 人拦截）— 未作答，返回聊天。');
       return { outcome: 'error', detail: 'no roles selected' };
     }
     await postJson(port, '/internal/v1/init/onboarding/progress', { step: 'roles', selectedRoles: selectedIds });
@@ -255,7 +255,7 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
     const role = roles.find((r) => r.roleId === roleId);
     const name = await ask(`为岗位 ${role?.roleName ?? roleId} 的员工起名 > `);
     if (!name) {
-      console.log('[trilc:init] 员工名字必填 — 未作答，返回聊天。');
+      console.log('[trirlc:init] 员工名字必填 — 未作答，返回聊天。');
       return { outcome: 'error', detail: `name required for ${roleId}` };
     }
     employeeNames[roleId] = name;
@@ -263,7 +263,7 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
   }
 
   // 汇总确认
-  console.log('\n[trilc:init] 开张汇总：');
+  console.log('\n[trirlc:init] 开张汇总：');
   console.log(`  CEO：${ceoName}`);
   for (const roleId of selectedIds) {
     const role = roles.find((r) => r.roleId === roleId);
@@ -274,7 +274,7 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
   }
   const confirm = await ask('确认开张？（y/n）> ');
   if (confirm.toLowerCase() !== 'y' && confirm.toLowerCase() !== 'yes') {
-    console.log('[trilc:init] 已取消 — 进度已保存，下次从当前步骤继续。');
+    console.log('[trirlc:init] 已取消 — 进度已保存，下次从当前步骤继续。');
     return { outcome: 'skipped', detail: 'cancelled at confirm' };
   }
   await postJson(port, '/internal/v1/init/onboarding/progress', { step: 'confirm' });
@@ -288,7 +288,7 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
   });
   if (assembleRes.status === 200) {
     const body = assembleRes.json as { employees?: Array<{ role: string; name: string }>; preserved?: string[]; warning?: { recommendedMin: number; current: number } };
-    console.log('\n[trilc:init] 公司开张完成！');
+    console.log('\n[trirlc:init] 公司开张完成！');
     console.log(`  CEO：${ceoName}`);
     for (const e of body.employees ?? []) console.log(`  - ${e.role}：${e.name}`);
     if (body.warning) console.log(`  提示：当前 ${body.warning.current} 岗（推荐至少 ${body.warning.recommendedMin} 岗，可选）`);
@@ -297,18 +297,18 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
     return { outcome: 'assembled' };
   }
   if (assembleRes.status === 409 && assembleRes.json?.busy) {
-    console.log('[trilc:init] 装配进行中（单执行体互斥）— 稍后重试同一载荷。');
+    console.log('[trirlc:init] 装配进行中（单执行体互斥）— 稍后重试同一载荷。');
     return { outcome: 'error', detail: 'assemble busy' };
   }
   if (assembleRes.status === 422) {
-    console.log(`[trilc:init] 当前链路状态不允许装配（${assembleRes.json?.chainState}）— 请先完成前置阶段。`);
+    console.log(`[trirlc:init] 当前链路状态不允许装配（${assembleRes.json?.chainState}）— 请先完成前置阶段。`);
     return { outcome: 'error', detail: `assemble 422: ${assembleRes.json?.chainState}` };
   }
   if (assembleRes.status === 500 && assembleRes.json?.retryable) {
-    console.log(`[trilc:init] 装配提交段失败（可重试）：${assembleRes.json?.error} — 重新提交同一载荷即续跑。`);
+    console.log(`[trirlc:init] 装配提交段失败（可重试）：${assembleRes.json?.error} — 重新提交同一载荷即续跑。`);
     return { outcome: 'error', detail: `assemble retryable: ${assembleRes.json?.error}` };
   }
-  console.log(`[trilc:init] 装配失败（http ${assembleRes.status}）：${assembleRes.json?.error ?? 'unknown'} — ${assembleRes.json?.message ?? ''}`);
+  console.log(`[trirlc:init] 装配失败（http ${assembleRes.status}）：${assembleRes.json?.error ?? 'unknown'} — ${assembleRes.json?.message ?? ''}`);
   return { outcome: 'error', detail: `assemble ${assembleRes.status}` };
 }
 
@@ -317,7 +317,7 @@ async function runOnboardingFlow(port: number): Promise<InitCliFlowResult> {
 
 async function runProjectLinkFlow(port: number): Promise<InitCliFlowResult> {
   const cwd = process.cwd();
-  console.log(`[trilc:init] 当前目录：${cwd}`);
+  console.log(`[trirlc:init] 当前目录：${cwd}`);
 
   // inspect 呈现（识别分流：受管 worktree / 项目仓普通克隆 / 未关联）
   const inspectRes = await getJson<InspectPayload>(
@@ -330,26 +330,26 @@ async function runProjectLinkFlow(port: number): Promise<InitCliFlowResult> {
   const insp = inspectRes.json;
 
   if (insp.kind === 'managed-worktree') {
-    console.log(`[trilc:init] 当前目录已是受管 worktree（${insp.projectKey} / ${insp.branch}）— 认领登记即可。`);
+    console.log(`[trirlc:init] 当前目录已是受管 worktree（${insp.projectKey} / ${insp.branch}）— 认领登记即可。`);
     const claimRes = await postJson(port, '/internal/v1/projects/claim', { path: cwd });
     if (claimRes.status === 200) {
-      console.log(`[trilc:init] 认领完成：${claimRes.json?.projectKey} / ${claimRes.json?.branch} — PROJECT-LINK 已 linked。`);
+      console.log(`[trirlc:init] 认领完成：${claimRes.json?.projectKey} / ${claimRes.json?.branch} — PROJECT-LINK 已 linked。`);
       return { outcome: 'skipped', detail: 'project-link linked (claim)' };
     }
-    console.log(`[trilc:init] 认领失败（http ${claimRes.status}）：${claimRes.json?.message ?? claimRes.json?.error ?? 'unknown'}`);
+    console.log(`[trirlc:init] 认领失败（http ${claimRes.status}）：${claimRes.json?.message ?? claimRes.json?.error ?? 'unknown'}`);
     return { outcome: 'error', detail: `claim ${claimRes.status}` };
   }
   if (insp.kind === 'project-clone') {
     console.log(
-      `[trilc:init] 当前目录是项目仓普通克隆（${insp.projectKey}，分支 ${insp.branch}）— 非受管形态；\n` +
+      `[trirlc:init] 当前目录是项目仓普通克隆（${insp.projectKey}，分支 ${insp.branch}）— 非受管形态；\n` +
         '  升级引导：以本目录为主检出（local 源）建立受管 worktree，或走 GitHub 源重链。',
     );
   } else {
-    console.log('[trilc:init] 当前目录未关联项目仓（轻提示）— 可走以下两种源建立项目链路。');
+    console.log('[trirlc:init] 当前目录未关联项目仓（轻提示）— 可走以下两种源建立项目链路。');
   }
 
   // 源选择问答
-  console.log('\n[trilc:init] 项目源选择：');
+  console.log('\n[trirlc:init] 项目源选择：');
   console.log('  [1] 本地源：已有主检出（localPath），在其外建立 worktree');
   console.log('  [2] GitHub 源：白名单校验后克隆建主检出（git 系统凭据管理器）');
   console.log('  [3] 认领指定路径（已是受管 worktree 的目录）');
@@ -372,25 +372,25 @@ async function runProjectLinkFlow(port: number): Promise<InitCliFlowResult> {
       const cloneTarget = await ask('克隆主检出落点（回车 = ~/trilc-projects/<key>）> ');
       if (cloneTarget.trim()) payload.targetPath = resolve(cloneTarget.trim());
     }
-    console.log(`[trilc:init] 提交 link（${isLocal ? 'local' : 'github'} 源）— daemon 端点执行（git 单身份），进度经 init:project-link-* 事件族…`);
+    console.log(`[trirlc:init] 提交 link（${isLocal ? 'local' : 'github'} 源）— daemon 端点执行（git 单身份），进度经 init:project-link-* 事件族…`);
     const linkRes = await postJson(port, '/internal/v1/projects/link', payload);
     if (linkRes.status === 200) {
       const r = linkRes.json;
-      console.log(`[trilc:init] 项目链路建立完成：${r.projectKey} / ${r.branch}`);
+      console.log(`[trirlc:init] 项目链路建立完成：${r.projectKey} / ${r.branch}`);
       console.log(`  worktree 落点：${r.worktreePath}`);
       console.log('  PROJECT-LINK 已 linked — 请在 TriPilot 打开该 worktree 目录继续（同步阶段归后续流程）。');
       return { outcome: 'skipped', detail: 'project-link linked' };
     }
     if (linkRes.status === 409 && linkRes.json?.chainState) {
-      console.log(`[trilc:init] 当前链路状态不允许 project-link（${linkRes.json?.chainState}）— 请先完成前置阶段。`);
+      console.log(`[trirlc:init] 当前链路状态不允许 project-link（${linkRes.json?.chainState}）— 请先完成前置阶段。`);
       return { outcome: 'error', detail: `link 409: ${linkRes.json?.chainState}` };
     }
     if (linkRes.status === 409 && linkRes.json?.busy) {
-      console.log('[trilc:init] 链路执行中（单执行体互斥）— 稍后重试。');
+      console.log('[trirlc:init] 链路执行中（单执行体互斥）— 稍后重试。');
       return { outcome: 'error', detail: 'link busy' };
     }
     console.log(
-      `[trilc:init] link 失败（http ${linkRes.status}，分类=${linkRes.json?.classification ?? 'unknown'}）：` +
+      `[trirlc:init] link 失败（http ${linkRes.status}，分类=${linkRes.json?.classification ?? 'unknown'}）：` +
         `${linkRes.json?.message ?? linkRes.json?.error ?? 'unknown'}${linkRes.json?.rollback ? `（回滚=${linkRes.json?.rollback}）` : ''}`,
     );
     return { outcome: 'error', detail: `link ${linkRes.status}: ${linkRes.json?.classification ?? ''}` };
@@ -400,10 +400,10 @@ async function runProjectLinkFlow(port: number): Promise<InitCliFlowResult> {
     if (!claimPath.trim()) return { outcome: 'error', detail: 'path required' };
     const claimRes = await postJson(port, '/internal/v1/projects/claim', { path: resolve(claimPath.trim()) });
     if (claimRes.status === 200) {
-      console.log(`[trilc:init] 认领完成：${claimRes.json?.projectKey} / ${claimRes.json?.branch} — PROJECT-LINK 已 linked。`);
+      console.log(`[trirlc:init] 认领完成：${claimRes.json?.projectKey} / ${claimRes.json?.branch} — PROJECT-LINK 已 linked。`);
       return { outcome: 'skipped', detail: 'project-link linked (claim)' };
     }
-    console.log(`[trilc:init] 认领失败（http ${claimRes.status}）：${claimRes.json?.message ?? claimRes.json?.error ?? 'unknown'}`);
+    console.log(`[trirlc:init] 认领失败（http ${claimRes.status}）：${claimRes.json?.message ?? claimRes.json?.error ?? 'unknown'}`);
     return { outcome: 'error', detail: `claim ${claimRes.status}` };
   }
   return { outcome: 'skipped', detail: 'project-link flow skipped' };
@@ -452,11 +452,11 @@ async function runSyncFlow(port: number): Promise<InitCliFlowResult> {
     return { outcome: 'skipped', detail: 'sync not triggered（面板常驻「待补」入口，随时可重跑 sync/run）' };
   }
 
-  console.log('[trilc:init] 提交同步（entry=trilc-chat）— daemon 端点执行（git 固定身份 + 双远端 push），进度经 init:sync-* 事件族…');
+  console.log('[trirlc:init] 提交同步（entry=trilc-chat）— daemon 端点执行（git 固定身份 + 双远端 push），进度经 init:sync-* 事件族…');
   const runRes = await postJson(port, '/internal/v1/init/sync/run', { entry: 'trilc-chat' });
   const body = runRes.json as SyncRunPayload | null;
   if (runRes.status === 200 && body) {
-    console.log('\n[trilc:init] 五维同步完成（bundle 已生成 + 已推送）：');
+    console.log('\n[trirlc:init] 五维同步完成（bundle 已生成 + 已推送）：');
     const dims = body.dims ?? {};
     for (const dim of ['company', 'model', 'keys', 'employees', 'project']) {
       const state = dims[dim] ?? 'synced';
@@ -465,7 +465,7 @@ async function runSyncFlow(port: number): Promise<InitCliFlowResult> {
     }
     console.log(`  bundleId：${body.bundleId?.slice(0, 8)}…（${body.rePushedOnly ? '内容未变，纯重推' : '新生成'}）`);
     // applied 收敛轮询（fleet 每 15min apply；同步提交即探针，无需额外文件）
-    console.log('[trilc:init] 等待服务器 applied 收敛（每 5s 轮询，最多 90s）…');
+    console.log('[trirlc:init] 等待服务器 applied 收敛（每 5s 轮询，最多 90s）…');
     let waited = 0;
     while (waited < 90_000) {
       await new Promise((r) => setTimeout(r, 5_000));
@@ -473,35 +473,35 @@ async function runSyncFlow(port: number): Promise<InitCliFlowResult> {
       const poll = await getJson<SyncStatusPayload>(port, '/internal/v1/init/sync/status');
       const remote = poll.json?.remote;
       if (remote?.reachable && remote.appliedBundleId && poll.json?.localBundleId === remote.appliedBundleId) {
-        console.log('[trilc:init] 服务器已应用同 bundleId — SYNC 全链闭环（协同确认卡可继续）。');
+        console.log('[trirlc:init] 服务器已应用同 bundleId — SYNC 全链闭环（协同确认卡可继续）。');
         return { outcome: 'skipped', detail: 'sync applied' };
       }
       if (poll.json?.chainState === 'confirm') continue; // 已转移 confirm，继续等 applied
     }
-    console.log('[trilc:init] 已推送待应用（fleet 每 15min 拉取收敛；稍后在确认卡查看）。');
+    console.log('[trirlc:init] 已推送待应用（fleet 每 15min 拉取收敛；稍后在确认卡查看）。');
     return { outcome: 'skipped', detail: 'sync pushed, applied pending' };
   }
   if (runRes.status === 409 && body?.busy) {
-    console.log('[trilc:init] 同步进行中（单执行体互斥）— 稍后重试同一入口。');
+    console.log('[trirlc:init] 同步进行中（单执行体互斥）— 稍后重试同一入口。');
     return { outcome: 'error', detail: 'sync busy' };
   }
   if (runRes.status === 409 && body?.chainState) {
-    console.log(`[trilc:init] 当前链路状态不允许同步（${body.chainState}）— 请先完成前置阶段。`);
+    console.log(`[trirlc:init] 当前链路状态不允许同步（${body.chainState}）— 请先完成前置阶段。`);
     return { outcome: 'error', detail: `sync 409: ${body.chainState}` };
   }
   if (body?.classification === 'company-not-initialized') {
-    console.log('[trilc:init] 公司态未开张 — 请先完成 ONBOARDING 开张流程再同步。');
+    console.log('[trirlc:init] 公司态未开张 — 请先完成 ONBOARDING 开张流程再同步。');
     return { outcome: 'error', detail: 'sync: company-not-initialized' };
   }
   if (body?.classification === 'project-not-linked' || body?.classification === 'project-link-not-linked') {
-    console.log('[trilc:init] 项目链路未就绪 — 请先走 PROJECT-LINK 流程（link/claim）再同步。');
+    console.log('[trirlc:init] 项目链路未就绪 — 请先走 PROJECT-LINK 流程（link/claim）再同步。');
     return { outcome: 'error', detail: `sync: ${body.classification}` };
   }
   if (body?.retryable) {
-    console.log(`[trilc:init] 同步可重试失败（${body.classification}）：${body.message ?? ''} — 重新提交同一入口即续跑（幂等重跑）。`);
+    console.log(`[trirlc:init] 同步可重试失败（${body.classification}）：${body.message ?? ''} — 重新提交同一入口即续跑（幂等重跑）。`);
     return { outcome: 'error', detail: `sync retryable: ${body.classification}` };
   }
-  console.log(`[trilc:init] 同步失败（http ${runRes.status}）：${body?.message ?? body?.error ?? 'unknown'}`);
+  console.log(`[trirlc:init] 同步失败（http ${runRes.status}）：${body?.message ?? body?.error ?? 'unknown'}`);
   return { outcome: 'error', detail: `sync ${runRes.status}` };
 }
 
@@ -573,35 +573,35 @@ async function runConfirmFlow(port: number): Promise<InitCliFlowResult> {
   console.log(renderConfirmCheck(checkRes.json));
 
   if (!checkRes.json.readyForConfirm) {
-    console.log('[trilc:init] 未达确认门禁（readyForConfirm=false）— 按上表差异处理后重进本流程。');
+    console.log('[trirlc:init] 未达确认门禁（readyForConfirm=false）— 按上表差异处理后重进本流程。');
     return { outcome: 'skipped', detail: 'confirm not ready' };
   }
   const confirm = await ask('三元素一致 + 写读闭环已达标 — 确认开启协同？（y/n）> ');
   if (confirm.toLowerCase() !== 'y' && confirm.toLowerCase() !== 'yes') {
-    console.log('[trilc:init] 已取消 — 协同未开启（重进本流程随时确认）。');
+    console.log('[trirlc:init] 已取消 — 协同未开启（重进本流程随时确认）。');
     return { outcome: 'skipped', detail: 'confirm cancelled' };
   }
   const res = await postJson(port, '/internal/v1/init/confirm', { entry: 'trilc-chat' });
   const body = res.json as { status?: number; chainState?: string; confirmed?: boolean; busy?: boolean; notReady?: boolean; check?: ConfirmCheckPayload; message?: string } | null;
   if (res.status === 200 && body?.confirmed) {
-    console.log('\n[trilc:init] 协同开启成功 ✓（三元素一致 + 一次确认）');
+    console.log('\n[trirlc:init] 协同开启成功 ✓（三元素一致 + 一次确认）');
     console.log(`  chainState：${body.chainState ?? 'ready'}（READY — 首个协同工作由后续流程承载）`);
     return { outcome: 'skipped', detail: 'confirmed → ready' };
   }
   if (res.status === 409 && body?.notReady && body.check) {
-    console.log('[trilc:init] 门禁未达（服务端重算未就绪）— 最新 check：');
+    console.log('[trirlc:init] 门禁未达（服务端重算未就绪）— 最新 check：');
     console.log(renderConfirmCheck(body.check));
     return { outcome: 'error', detail: 'confirm notReady' };
   }
   if (res.status === 409 && body?.busy) {
-    console.log('[trilc:init] 确认执行中（单执行体互斥）— 稍后重试。');
+    console.log('[trirlc:init] 确认执行中（单执行体互斥）— 稍后重试。');
     return { outcome: 'error', detail: 'confirm busy' };
   }
   if (res.status === 409 && body?.chainState) {
-    console.log(`[trilc:init] 当前链路状态不允许确认（${body.chainState}）— 请先完成前置阶段。`);
+    console.log(`[trirlc:init] 当前链路状态不允许确认（${body.chainState}）— 请先完成前置阶段。`);
     return { outcome: 'error', detail: `confirm 409: ${body.chainState}` };
   }
-  console.log(`[trilc:init] 确认失败（http ${res.status}）：${body?.message ?? 'unknown'}`);
+  console.log(`[trirlc:init] 确认失败（http ${res.status}）：${body?.message ?? 'unknown'}`);
   return { outcome: 'error', detail: `confirm ${res.status}` };
 }
 
@@ -615,25 +615,25 @@ async function runConfirmFlow(port: number): Promise<InitCliFlowResult> {
  * - confirm：打印当前阶段提示，返回聊天（Phase D 确认卡承接）
  * - ready / uninitialized：跳过（普通聊天）
  */
-/** Debug 重置指令（2026-08-15，trilc chat reset / 流程内输入 reset）：
+/** Debug 重置指令（2026-08-15，trirlc chat reset / 流程内输入 reset）：
  * POST /internal/v1/init/reset（daemon 单执行体；debug 门禁在服务端）→ 链回 selfcheck 起点。 */
 export async function resetChain(port: number, includeProject = false, purgeWorktree = false): Promise<void> {
   const res = await postJson(port, '/internal/v1/init/reset', { includeProject, purgeWorktree });
   if (res.status === 403) {
-    console.log('[trilc:init] 重置不可用（debug 未开启 — TRILC_DEBUG=1 后重启 daemon）');
+    console.log('[trirlc:init] 重置不可用（debug 未开启 — TRILC_DEBUG=1 后重启 daemon）');
     return;
   }
   if (res.status !== 200) {
-    console.log(`[trilc:init] 重置失败（http ${res.status}）：${JSON.stringify(res.json)}`);
+    console.log(`[trirlc:init] 重置失败（http ${res.status}）：${JSON.stringify(res.json)}`);
     return;
   }
   const cleared = (res.json as { cleared?: string[] })?.cleared ?? [];
-  console.log(`[trilc:init] 已重置 → SELFCHECK 起点（清理 ${cleared.length} 项；includeProject=${includeProject}）`);
+  console.log(`[trirlc:init] 已重置 → SELFCHECK 起点（清理 ${cleared.length} 项；includeProject=${includeProject}）`);
 }
 
 let __argvResetConsumed = false;
 export async function runInitCliFlow(port: number): Promise<InitCliFlowResult> {
-  // trilc chat reset（CLI 参数形态）：先重置再走流程
+  // trirlc chat reset（CLI 参数形态）：先重置再走流程
   if (!__argvResetConsumed && (process.argv.includes('reset') || process.argv.includes('reset-company'))) {
     __argvResetConsumed = true; // 2026-08-16 修复：只消费一次——自动衔接递归重进不得再次 reset（CEO 手测：面板开张被 chat 衔接意外回退）
     await resetChain(port, process.argv.includes('--include-project'), process.argv.includes('--purge-worktree'));
@@ -647,24 +647,24 @@ export async function runInitCliFlow(port: number): Promise<InitCliFlowResult> {
 
   switch (status.chainState) {
     case 'selfcheck': {
-      console.log('\n[trilc:init] 初始化阶段：SELFCHECK（自检）');
+      console.log('\n[trirlc:init] 初始化阶段：SELFCHECK（自检）');
       console.log(renderSelfcheckCard(selfcheck));
       if (selfcheck?.summary === 'blocked') {
-        console.log('[trilc:init] 自检阻塞 — 修复后重新运行自检；key 类失败降级继续口径见诊断卡。');
+        console.log('[trirlc:init] 自检阻塞 — 修复后重新运行自检；key 类失败降级继续口径见诊断卡。');
         return { outcome: 'blocked', detail: 'selfcheck blocked' };
       }
       if (selfcheck?.summary === 'pass' || selfcheck?.summary === 'degraded') {
-        console.log('[trilc:init] 自检已完结 — 进入公司开张流程。');
+        console.log('[trirlc:init] 自检已完结 — 进入公司开张流程。');
         return runOnboardingFlow(port);
       }
       const trigger = await ask('自检未运行 — 输入 r 触发自检（其他键=重新检查链态；等待期间另一入口推进会自动衔接）> ', { watchChain: { port, skipStates: ['selfcheck'] } });
       if (trigger.toLowerCase() === 'r') {
         const runRes = await postJson(port, '/internal/v1/init/selfcheck/run', {});
         if (runRes.status !== 202) {
-          console.log(`[trilc:init] 自检触发失败（http ${runRes.status}）：${JSON.stringify(runRes.json)}`);
+          console.log(`[trirlc:init] 自检触发失败（http ${runRes.status}）：${JSON.stringify(runRes.json)}`);
           return { outcome: 'error', detail: `selfcheck run ${runRes.status}` };
         }
-        console.log('[trilc:init] 自检运行中（含第五探测真实模型会话，约 30-90s）…');
+        console.log('[trirlc:init] 自检运行中（含第五探测真实模型会话，约 30-90s）…');
         let waited = 0;
         while (waited < 180_000) {
           await new Promise((r) => setTimeout(r, 5_000));
@@ -686,11 +686,11 @@ export async function runInitCliFlow(port: number): Promise<InitCliFlowResult> {
             if (again.json?.chainState === 'onboarding') {
               return runOnboardingFlow(port);
             }
-            console.log('[trilc:init] 自检完成但链路未推进 — 返回聊天。');
+            console.log('[trirlc:init] 自检完成但链路未推进 — 返回聊天。');
             return { outcome: 'error', detail: 'chain did not advance after selfcheck' };
           }
         }
-        console.log('[trilc:init] 自检轮询超时 — 返回聊天。');
+        console.log('[trirlc:init] 自检轮询超时 — 返回聊天。');
         return { outcome: 'error', detail: 'selfcheck poll timeout' };
       }
       // 2026-08-16：其他键 = 重拉链态——另一入口（TriPilot 面板）可能已推进（自检/开张），
@@ -703,16 +703,16 @@ export async function runInitCliFlow(port: number): Promise<InitCliFlowResult> {
       return { outcome: 'skipped', detail: 'selfcheck not triggered' };
     }
     case 'onboarding':
-      console.log('\n[trilc:init] 初始化阶段：ONBOARDING（公司开张）');
+      console.log('\n[trirlc:init] 初始化阶段：ONBOARDING（公司开张）');
       return runOnboardingFlow(port);
     case 'project-link':
-      console.log('\n[trilc:init] 初始化阶段：PROJECT-LINK（项目面初始化）');
+      console.log('\n[trirlc:init] 初始化阶段：PROJECT-LINK（项目面初始化）');
       return runProjectLinkFlow(port);
     case 'sync':
-      console.log('\n[trilc:init] 初始化阶段：SYNC（五维同步）');
+      console.log('\n[trirlc:init] 初始化阶段：SYNC（五维同步）');
       return runSyncFlow(port);
     case 'confirm':
-      console.log('\n[trilc:init] 初始化阶段：CONFIRM（协同确认）');
+      console.log('\n[trirlc:init] 初始化阶段：CONFIRM（协同确认）');
       return runConfirmFlow(port);
     default:
       // ready / uninitialized：普通聊天

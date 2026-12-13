@@ -59,7 +59,7 @@ export class LocalPlanner {
       const events: SubAgentEvent[] = await spawnAgentComplete(config);
       return this.parsePlanOutput(events, taskDescription);
     } catch (err) {
-      console.warn('[trilc/planner] sub-agent planning failed, using fallback', err);
+      console.warn('[trirlc/planner] sub-agent planning failed, using fallback', err);
       return this.fallbackPlan(taskDescription);
     }
   }

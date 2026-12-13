@@ -1,6 +1,6 @@
 // ── TriRLC Local HTTP Server ──
 // Exposes the same API surface as TriMMC:
-//   GET  /healthz              → { ok: true, service: 'trilc' }
+//   GET  /healthz              → { ok: true, service: 'trirlc' }
 //   GET  /v1/models            → Anthropic-compatible model list
 //   GET  /models               → OpenAI-compatible model list
 //   POST /v1/messages          → Anthropic Messages API (SSE + JSON)
@@ -791,14 +791,14 @@ async function* runCompactingAgentLoop(
 
     // Check compaction threshold
     if (accumulatedPromptTokens > COMPACT_TOKEN_THRESHOLD) {
-      logger(`[trilc:compact] auto-trigger: ${accumulatedPromptTokens} tokens > ${COMPACT_TOKEN_THRESHOLD} threshold`);
+      logger(`[trirlc:compact] auto-trigger: ${accumulatedPromptTokens} tokens > ${COMPACT_TOKEN_THRESHOLD} threshold`);
 
       const compactable = (currentOptions.messages ?? [])
         .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
         .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content as string }));
 
       if (compactable.length < 3) {
-        logger('[trilc:compact] not enough messages to compact, continuing');
+        logger('[trirlc:compact] not enough messages to compact, continuing');
         break;
       }
 
@@ -817,10 +817,10 @@ async function* runCompactingAgentLoop(
         accumulatedPromptTokens = 0;
         restartCount++;
         yield { type: 'compaction', message: `Compacted: removed ~${result.tokensRemoved} tokens, ${compactable.length} messages → summary ${result.summary.length} chars` } as unknown as AgentEvent;
-        logger(`[trilc:compact] done: removed ~${result.tokensRemoved} tokens, restart #${restartCount}`);
+        logger(`[trirlc:compact] done: removed ~${result.tokensRemoved} tokens, restart #${restartCount}`);
         continue; // restart loop with compacted context
       } catch (err) {
-        logger(`[trilc:compact] failed: ${(err as Error).message}, continuing uncompacted`);
+        logger(`[trirlc:compact] failed: ${(err as Error).message}, continuing uncompacted`);
         yield { type: 'compaction_failed', message: (err as Error).message } as unknown as AgentEvent;
         break; // give up, continue with full context
       }
@@ -830,7 +830,7 @@ async function* runCompactingAgentLoop(
   }
 
   if (restartCount > MAX_COMPACT_RESTARTS) {
-    logger(`[trilc:compact] max restarts (${MAX_COMPACT_RESTARTS}) reached, giving up`);
+    logger(`[trirlc:compact] max restarts (${MAX_COMPACT_RESTARTS}) reached, giving up`);
   }
 }
 
@@ -945,7 +945,7 @@ export class ConnectionManager {
     this.notifyPost = opts.notifyPost;
     this.startTime = Date.now();
     if (this.state === 'local') {
-      console.log('[trilc:conn] running in local mode — TriMMC not configured');
+      console.log('[trirlc:conn] running in local mode — TriMMC not configured');
     }
   }
 
@@ -978,11 +978,11 @@ export class ConnectionManager {
         // obs 卡③：恢复重置告警防抖（照 TriMLC recovered 重置形——下轮 degraded 可再告警）
         this.degradedFailures = 0;
         this.mcAlarmSent = false;
-        console.log('[trilc:conn] recovered → connected');
+        console.log('[trirlc:conn] recovered → connected');
         this.persistState();
         publish({ type: 'node:connected' });
         this._performReplay().catch((err) => {
-          console.error('[trilc:conn] replay failed:', err instanceof Error ? err.message : String(err));
+          console.error('[trirlc:conn] replay failed:', err instanceof Error ? err.message : String(err));
         });
         if (this.recoveryCallback) this.recoveryCallback();
       }
@@ -1001,7 +1001,7 @@ export class ConnectionManager {
         this.state = 'degraded';
         this.consecutiveFailures = 0;
         this.degradedAt = Date.now(); // 2.5: track when degraded started
-        console.log('[trilc:conn] degraded → will use local fallback');
+        console.log('[trirlc:conn] degraded → will use local fallback');
         this.persistState();
         publish({ type: 'node:degraded' });
       }
@@ -1035,16 +1035,16 @@ export class ConnectionManager {
         body: `trirlc mc_link degraded; degradedFailures=${this.degradedFailures}; lastFailure=${this.lastFailureClass ?? 'unknown'}; lastFailureAt=${this.lastFailureAt ?? 'unknown'}`,
       });
       if (ok) {
-        console.log(`[trilc:conn] ${new Date().toISOString()} degraded alarm sent (sg notify)`);
+        console.log(`[trirlc:conn] ${new Date().toISOString()} degraded alarm sent (sg notify)`);
       } else {
         this.notifyFailures += 1;
         this.mcAlarmSent = false; // 允许下拍重试
-        console.log(`[trilc:conn] ${new Date().toISOString()} degraded alarm notify rejected (will retry)`);
+        console.log(`[trirlc:conn] ${new Date().toISOString()} degraded alarm notify rejected (will retry)`);
       }
     } catch (err) {
       this.notifyFailures += 1;
       this.mcAlarmSent = false; // 允许下拍重试
-      console.log(`[trilc:conn] ${new Date().toISOString()} degraded alarm notify error (will retry): ${err instanceof Error ? err.message : String(err)}`);
+      console.log(`[trirlc:conn] ${new Date().toISOString()} degraded alarm notify error (will retry): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -1140,10 +1140,10 @@ export class ConnectionManager {
     const cid = (this as unknown as { __connectionId: string }).__connectionId ?? '';
     const events = this._getPendingForReplay(cid);
     if (events.length === 0) {
-      console.log('[trilc:conn] replay: no pending events');
+      console.log('[trirlc:conn] replay: no pending events');
       return;
     }
-    console.log(`[trilc:conn] replay: replaying ${events.length} events`);
+    console.log(`[trirlc:conn] replay: replaying ${events.length} events`);
     try {
       const response = await postReplay(this.trimcBaseUrl, {
         nodeId: this.nodeId,
@@ -1151,9 +1151,9 @@ export class ConnectionManager {
         events,
       });
       this._applyReplayResponse(cid, response, events);
-      console.log(`[trilc:conn] replay: accepted=${response.accepted} conflicts=${response.conflicts.length}`);
+      console.log(`[trirlc:conn] replay: accepted=${response.accepted} conflicts=${response.conflicts.length}`);
     } catch (err) {
-      console.error('[trilc:conn] replay request failed:', err instanceof Error ? err.message : String(err));
+      console.error('[trirlc:conn] replay request failed:', err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -1167,9 +1167,9 @@ export class ConnectionManager {
     // LG-033 7294s 三缺根治件：持久化链启动确认行（写成功/失败均显式——
     // 防「机制在而档缺」静默形态，7294s 归因批实证内证缺口之一）。
     if (ok) {
-      console.log(`[trilc:conn] state persistence enabled: ${this.stateFile}`);
+      console.log(`[trirlc:conn] state persistence enabled: ${this.stateFile}`);
     } else {
-      console.error(`[trilc:conn] state persistence WRITE FAILED at startup: ${this.stateFile} (后续 state 迁移亦不会落档——勘 DataDir 权限/盘面)`);
+      console.error(`[trirlc:conn] state persistence WRITE FAILED at startup: ${this.stateFile} (后续 state 迁移亦不会落档——勘 DataDir 权限/盘面)`);
     }
   }
 
@@ -1194,7 +1194,7 @@ export class ConnectionManager {
       return true;
     } catch (err) {
       console.error(
-        `[trilc:conn] state persistence write failed: ${err instanceof Error ? err.message : String(err)} ` +
+        `[trirlc:conn] state persistence write failed: ${err instanceof Error ? err.message : String(err)} ` +
         `(file=${this.stateFile})`,
       );
       return false;
@@ -1211,7 +1211,7 @@ export class ConnectionManager {
       if (saved.state && (saved.state === 'connected' || saved.state === 'degraded' || saved.state === 'local')) {
         this.state = saved.state;
         this.consecutiveFailures = saved.consecutiveFailures ?? 0;
-        console.log(`[trilc:conn] restored state: ${this.state} (from ${this.stateFile})`);
+        console.log(`[trirlc:conn] restored state: ${this.state} (from ${this.stateFile})`);
       }
     } catch { /* ignore corrupt file */ }
   }
@@ -1251,7 +1251,7 @@ export function postHeartbeat(baseUrl: string, hb: {
     const settle = (v: boolean) => { if (!settled) { settled = true; resolve(v); } };
     const fail = (cls: string) => {
       if (settled) return;
-      console.log(`[trilc:conn] ${new Date().toISOString()} heartbeat failed: ${cls}`);
+      console.log(`[trirlc:conn] ${new Date().toISOString()} heartbeat failed: ${cls}`);
       onFailureClass?.(cls);
     };
     const urlObj = new URL('/internal/v1/heartbeat', baseUrl);
@@ -1488,7 +1488,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
   };
 
   // ── 项目面执行体（I3：注册点 + link/claim/inspect；daemon 单执行体，
-  // git 单身份）── 注册点固定路径 %LOCALAPPDATA%\trilc\project-registry.json
+  // git 单身份）── 注册点固定路径 %LOCALAPPDATA%\trirlc\project-registry.json
   // （不随 TRILC_DATA_DIR 覆盖；TRILC_PROJECT_REGISTRY 仅测试隔离）。
   const projectRegistry = new ProjectRegistry();
   const projectLinkDeps: ProjectLinkDeps = {
@@ -1587,7 +1587,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
       })
     : null;
   if (powerFollower) {
-    console.log(`[trilc:follow] power follower started (LG-069 phase2, primary=${process.env.TRILC_FOLLOW_PRIMARY_URL || 'http://127.0.0.1:8713/healthz'})`);
+    console.log(`[trirlc:follow] power follower started (LG-069 phase2, primary=${process.env.TRILC_FOLLOW_PRIMARY_URL || 'http://127.0.0.1:8713/healthz'})`);
   }
 
   // ── Minimal Cron Engine ──
@@ -1601,7 +1601,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
     cwd: env.cwd,
     onJobTrigger(job) {
       publish({ type: 'cron:sweep', count: 1 });
-      console.log(`[trilc:cron] job triggered: ${job.name}`);
+      console.log(`[trirlc:cron] job triggered: ${job.name}`);
     },
     // FADE-ASSESS-005 调度门禁：绑定 roleId 的 job 拉起 agent 前校验 roster.active。
     isRoleActive: async (roleId) => isRoleActive(staffingDeps, roleId),
@@ -1757,9 +1757,9 @@ export function createTriRLCApp(env: TriRLCEnv) {
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ sessionId, status, result, error }),
           });
-          console.log(`[trilc:task] result posted to TriMMC: ${sessionId} status=${status}`);
+          console.log(`[trirlc:task] result posted to TriMMC: ${sessionId} status=${status}`);
         } catch (err) {
-          console.warn(`[trilc:task] failed to post result to TriMMC: ${(err as Error).message}`);
+          console.warn(`[trirlc:task] failed to post result to TriMMC: ${(err as Error).message}`);
         }
       };
 
@@ -1769,7 +1769,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
       // C8: Read default permission mode from CLI/env (backward-compat: bypassPermissions)
       if (process.env.TRILC_PERMISSION_MODE) {
         _defaultPermissionMode = resolvePermissionMode(process.env.TRILC_PERMISSION_MODE);
-        console.log(`[trilc] permission mode: ${_defaultPermissionMode} (from TRILC_PERMISSION_MODE)`);
+        console.log(`[trirlc] permission mode: ${_defaultPermissionMode} (from TRILC_PERMISSION_MODE)`);
       }
 
       // C9: Read CLI allow/deny rules, additional dirs, and print mode from env
@@ -1779,18 +1779,18 @@ export function createTriRLCApp(env: TriRLCEnv) {
       _printMode = process.env.TRILC_PRINT_MODE === '1';
 
       if (_cliAllowRulePatterns.length > 0 || _cliDenyRulePatterns.length > 0) {
-        console.log(`[trilc] CLI rules: ${_cliAllowRulePatterns.length} allow, ${_cliDenyRulePatterns.length} deny`);
+        console.log(`[trirlc] CLI rules: ${_cliAllowRulePatterns.length} allow, ${_cliDenyRulePatterns.length} deny`);
       }
       if (_cliAdditionalDirs.length > 0) {
-        console.log(`[trilc] additional dirs: ${_cliAdditionalDirs.join(', ')}`);
+        console.log(`[trirlc] additional dirs: ${_cliAdditionalDirs.join(', ')}`);
       }
       if (_printMode) {
-        console.log('[trilc] print mode: non-interactive (-p), ask→deny enforced');
+        console.log('[trirlc] print mode: non-interactive (-p), ask→deny enforced');
         // C9: -p forces non-interactive — if mode is bypass, must switch to default.
         // This is a safety enforcement: bypass mode requires user interaction for
         // safety-flagged tools, which is impossible in print mode.
         if (_defaultPermissionMode === 'bypassPermissions') {
-          console.warn('[trilc] print mode: overriding bypassPermissions → default (bypass incompatible with -p)');
+          console.warn('[trirlc] print mode: overriding bypassPermissions → default (bypass incompatible with -p)');
           _defaultPermissionMode = 'default';
         }
       }
@@ -1801,10 +1801,10 @@ export function createTriRLCApp(env: TriRLCEnv) {
         const { loadPersistedRules } = await import('../services/permissions/PermissionStore.js');
         _persistedPermissionRules = loadPersistedRules();
         if (_persistedPermissionRules.length > 0) {
-          console.log(`[trilc] loaded ${_persistedPermissionRules.length} persisted permission rules from disk`);
+          console.log(`[trirlc] loaded ${_persistedPermissionRules.length} persisted permission rules from disk`);
         }
       } catch (err) {
-        console.warn('[trilc] failed to load persisted permission rules:', (err as Error).message);
+        console.warn('[trirlc] failed to load persisted permission rules:', (err as Error).message);
       }
 
       // Step 2b: Initialize provider credentials before accepting model traffic.
@@ -1820,11 +1820,11 @@ export function createTriRLCApp(env: TriRLCEnv) {
 
       // Phase 2: Initialize contract resolver (load agents from TriCompany)
       const agentCount = await getContractResolver(env.tricompanySourcePath).loadAll();
-      console.log(`[trilc] contract resolver: ${agentCount} agents loaded`);
+      console.log(`[trirlc] contract resolver: ${agentCount} agents loaded`);
 
       // Phase 2.1: Load employee roster for display metadata
       const rosterCount = getContractResolver().loadEmployeeRoster();
-      console.log(`[trilc] employee roster: ${rosterCount} employees loaded`);
+      console.log(`[trirlc] employee roster: ${rosterCount} employees loaded`);
 
       // Phase 2.2 (FADE-ASSESS-003): 知识注入 — daemon 启动全量同步
       // （loadAll() 之后；源只读；幂等：content_hash 相同跳过）。同步失败不阻断启动。
@@ -1835,7 +1835,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           projectRoot: env.projectRoot,
         });
         console.log(
-          `[trilc] knowledge sync: ${knowledgeReport.inserted} inserted, ` +
+          `[trirlc] knowledge sync: ${knowledgeReport.inserted} inserted, ` +
           `${knowledgeReport.skipped} skipped, ${knowledgeReport.scanned} files` +
           (knowledgeReport.errors.length > 0 ? ` (${knowledgeReport.errors.length} errors)` : ''),
         );
@@ -1843,7 +1843,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
         // 注：watchAndReload 此前无生产调用方（死代码），本次一并接线使增量路径生效。
         getContractResolver().watchAndReload(env.projectRoot);
       } catch (err) {
-        console.warn('[trilc] knowledge sync failed (daemon continues):', (err as Error).message);
+        console.warn('[trirlc] knowledge sync failed (daemon continues):', (err as Error).message);
       }
 
       // Build assistant-facing agent roster (injected into system prompt).
@@ -1869,7 +1869,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
 
       // ── LG-020 通道 Profile（TriMLC 本地通道 daemon，立法 2026-08-31）──
       // TRILC_CHANNEL_MODE=1：通道态——保留 healthz/心跳/收件箱/cron/session-reaper，
-      // 关 agent 宿主能力（agentLoop 路由）；CC 交互会话与中枢会话=客户端连接（trilc chat 同款）。
+      // 关 agent 宿主能力（agentLoop 路由）；CC 交互会话与中枢会话=客户端连接（trirlc chat 同款）。
       // 宿主能力不预建，需用时另批（CEO 立法令：通道态可执行普通程序，无 agent 宿主能力）。
       const channelMode = process.env.TRILC_CHANNEL_MODE === '1';
 
@@ -1887,7 +1887,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({
             ok: true,
-            service: 'trilc',
+            service: 'trirlc',
             serverTime: new Date().toISOString(),
             // LG-033 mc_link/mc_peer 双字段（BOD 热重建批 2026-09-08）：自识别面
             // 归属无需问人；trimc 旧字段保留一版双写（消费方全迁移后下批退役）。
@@ -2012,7 +2012,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
         }
         if (req.url === '/internal/v1/config/cache' && req.method === 'DELETE') {
           const result = clearKeyCache();
-          console.log(`[trilc:keys] config cache cleared via internal API (hadCache=${result.hadCache}, removed=${result.removedFiles.length})`);
+          console.log(`[trirlc:keys] config cache cleared via internal API (hadCache=${result.hadCache}, removed=${result.removedFiles.length})`);
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ object: 'config.cache-cleared', ...result }));
           return;
@@ -2810,7 +2810,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
 
           const model = parsed.model ?? 'tmv-deepseek-v4-pro';
           // Step 4: End-to-end verification — log received model parameter
-          console.log(`[trilc] /v1/messages model=${model}`);
+          console.log(`[trirlc] /v1/messages model=${model}`);
           const maxTurns = parsed.max_tokens ? Math.min(Math.ceil(parsed.max_tokens / 100), 25) : 25;
 
           // TC-001: 执行持续性三机制字段解析；null = 无新字段 → 原生 agentLoop 零行为变化
@@ -3044,7 +3044,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
             sessionStore.saveMessages(sessionId, allMsgs);
             sessionStore.updateSessionStatus(sessionId, 'completed');
           } catch (saveErr) {
-            console.warn('[trilc:session] failed to save session:', (saveErr as Error).message);
+            console.warn('[trirlc:session] failed to save session:', (saveErr as Error).message);
           }
 
           return;
@@ -3127,7 +3127,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
               return; // Successfully proxied
             } catch {
               // TriMMC unreachable — fall through to local agentLoop
-              console.log('[trilc] trimc unreachable, using local agentLoop');
+              console.log('[trirlc] trimc unreachable, using local agentLoop');
             }
           }
 
@@ -3213,7 +3213,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
               id: m.id,
               object: 'model',
               created: Math.floor(new Date(m.createdAt).getTime() / 1000),
-              owned_by: 'trilc',
+              owned_by: 'trirlc',
             })),
           }));
           return;
@@ -3432,7 +3432,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
               sessionStore.saveMessages(sessionId, allMsgs);
               sessionStore.updateSessionStatus(sessionId, 'completed');
             } catch (saveErr) {
-              console.warn('[trilc:session] failed to save session:', (saveErr as Error).message);
+              console.warn('[trirlc:session] failed to save session:', (saveErr as Error).message);
             }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
@@ -3551,7 +3551,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
               toolCallId: m.toolCallId,
               reasoningContent: m.reasoningContent,
             })));
-            console.log(`[trilc] forked session ${originalId.slice(0,12)} → ${forkId.slice(0,12)} (${messages.length} messages)`);
+            console.log(`[trirlc] forked session ${originalId.slice(0,12)} → ${forkId.slice(0,12)} (${messages.length} messages)`);
             res.writeHead(200, { 'content-type': 'application/json' });
             res.end(JSON.stringify({
               ok: true,
@@ -3752,7 +3752,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
               cwd: entry.context.workspaceRoot,
             });
           } catch (saveErr) {
-            console.warn('[trilc:task] failed to persist session:', (saveErr as Error).message);
+            console.warn('[trirlc:task] failed to persist session:', (saveErr as Error).message);
           }
 
           // 2.5: Include connection state in task submission response
@@ -3847,7 +3847,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           const modelCheck = validateModelAgainstRegistry(entry.model);
           if (!modelCheck.valid) {
             const errDetail = modelCheck.error ?? `Model "${entry.model}" not available`;
-            console.error(`[trilc:model] CRITICAL: model not in registry for task=${sessionId}: ${errDetail}`);
+            console.error(`[trirlc:model] CRITICAL: model not in registry for task=${sessionId}: ${errDetail}`);
             entry.status = 'error';
             publish({ type: 'task:failed', taskId: sessionId, error: errDetail });
             writeSSE('task_error', { status: 'failed', error: errDetail });
@@ -3921,7 +3921,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
                   // 模式一成形立即掐断（旧 >20 字符阈值让前缀多泄漏十几字符，CEO 九轮）。
                   if (!pseudoDetectedMidStream && PSEUDO_TOOL_TOKEN_RE.test(turnDeltaBuf)) {
                     pseudoDetectedMidStream = true;
-                    console.warn(`[trilc:chat] pseudo tool-text detected mid-stream (task=${sessionId}, turn buf ${turnDeltaBuf.length} chars) — aborting turn, forcing conclusion`);
+                    console.warn(`[trirlc:chat] pseudo tool-text detected mid-stream (task=${sessionId}, turn buf ${turnDeltaBuf.length} chars) — aborting turn, forcing conclusion`);
                     writeSSE('task_progress', {
                       step: toolCount,
                       totalSteps: toolCount + 1,
@@ -4025,13 +4025,13 @@ export function createTriRLCApp(env: TriRLCEnv) {
                 case 'recovery': {
                   const rec = event as any;
                   if (rec.tier === 2) {
-                    console.log(`[trilc:model] degraded to fallback model: ${rec.message}`);
+                    console.log(`[trirlc:model] degraded to fallback model: ${rec.message}`);
                   }
                   break;
                 }
                 case 'compaction': {
                   const comp = event as any;
-                  console.log(`[trilc:compact] ${comp.message}`);
+                  console.log(`[trirlc:compact] ${comp.message}`);
                   writeSSE('task_progress', {
                     step: toolCount,
                     totalSteps: toolCount + 1,
@@ -4040,7 +4040,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
                   break;
                 }
                 case 'compaction_failed': {
-                  console.warn(`[trilc:compact] failed: ${(event as any).message}`);
+                  console.warn(`[trirlc:compact] failed: ${(event as any).message}`);
                   break;
                 }
                 case 'compaction_done': {
@@ -4057,7 +4057,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
                   terminalError = errorMessage;
                   // C13/R3: all providers exhausted — agent-core has already
                   // attempted Tier 1 (retry) and Tier 2 (fallback model) recovery.
-                  console.error(`[trilc:model] CRITICAL: all providers exhausted for task=${sessionId}: ${errorMessage}`);
+                  console.error(`[trirlc:model] CRITICAL: all providers exhausted for task=${sessionId}: ${errorMessage}`);
                   writeSSE('task_error', {
                     status: 'failed',
                     error: errorMessage,
@@ -4107,10 +4107,10 @@ export function createTriRLCApp(env: TriRLCEnv) {
               && TRAILING_INTENT_RE.test(userVisibleText)
               && !CONCLUSION_MARKERS_RE.test(userVisibleText);
             if (isTrailingIntent) {
-              console.warn(`[trilc:chat] model ended with a trailing intent instead of a conclusion (task=${sessionId}) — forcing conclusion turn`);
+              console.warn(`[trirlc:chat] model ended with a trailing intent instead of a conclusion (task=${sessionId}) — forcing conclusion turn`);
             }
             if (userVisibleText && isPseudoToolText) {
-              console.warn(`[trilc:chat] model emitted pseudo tool-call text instead of a conclusion (task=${sessionId}) — forcing conclusion turn`);
+              console.warn(`[trirlc:chat] model emitted pseudo tool-call text instead of a conclusion (task=${sessionId}) — forcing conclusion turn`);
             }
             if (!userVisibleText || isPseudoToolText || isTrailingIntent) {
               let forced = '';
@@ -4129,7 +4129,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
                   forced = resp.content.trim();
                 }
               } catch (fErr) {
-                console.warn('[trilc:chat] forced conclusion call failed:', (fErr as Error).message);
+                console.warn('[trirlc:chat] forced conclusion call failed:', (fErr as Error).message);
               }
               if (forced) {
                 // v2g：面板上可能有已泄漏的伪文本碎片——只要本回合或累计产出非空，
@@ -4149,7 +4149,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
                 : toolCount > 0
                   ? 'Model called tools but produced no final answer text after tools completed (pseudo-success: narrate → tools → silence)'
                   : 'Model loop completed without any content or tool calls — possible provider failure or empty reasoning-only response';
-              console.error(`[trilc:model] CRITICAL: all providers exhausted for task=${sessionId}: ${emptyError}`);
+              console.error(`[trirlc:model] CRITICAL: all providers exhausted for task=${sessionId}: ${emptyError}`);
               entry.status = 'error';
               publish({ type: 'task:failed', taskId: sessionId, error: emptyError });
               writeSSE('task_error', { status: 'failed', error: emptyError });
@@ -4180,11 +4180,11 @@ export function createTriRLCApp(env: TriRLCEnv) {
               ]);
               sessionStore.updateSessionStatus(sessionId, 'completed');
             } catch (saveErr) {
-              console.warn('[trilc:sse] failed to save session:', (saveErr as Error).message);
+              console.warn('[trirlc:sse] failed to save session:', (saveErr as Error).message);
             }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
-            console.error(`[trilc:model] CRITICAL: all providers exhausted for task=${sessionId}: ${msg}`);
+            console.error(`[trirlc:model] CRITICAL: all providers exhausted for task=${sessionId}: ${msg}`);
             entry.status = 'error';
             publish({ type: 'task:failed', taskId: sessionId, error: msg });
             writeSSE('task_error', { status: 'failed', error: msg });
@@ -4558,7 +4558,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
         }
 
         // ── GET/POST /internal/v1/notifications ──
-        // REQ-021: system notifications for clients (TriPilot / trilc chat).
+        // REQ-021: system notifications for clients (TriPilot / trirlc chat).
         // POST: external scripts (e.g. weekly_plane_shift) push completion notices.
         // GET: clients pull unread notifications; ?ack=1 marks read.
         if (req.url === '/internal/v1/notifications' && req.method === 'POST') {
@@ -4604,7 +4604,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           // F3：per-token 滑窗速率上限（默认 60/min，TRILC_LETTER_RATE_LIMIT 可配）
           const gateToken = extractInternalToken(req.headers) ?? 'anon';
           if (letterRateLimitHit(String(gateToken))) {
-            console.warn(`[trilc:letters] rate limit exceeded (429), token=${String(gateToken).slice(0, 8)}…, total=${letterRateLimitedCount}`);
+            console.warn(`[trirlc:letters] rate limit exceeded (429), token=${String(gateToken).slice(0, 8)}…, total=${letterRateLimitedCount}`);
             res.writeHead(429, { 'content-type': 'application/json' });
             res.end(JSON.stringify({ error: 'rate_limited', message: `letter rate limit ${letterRateLimit}/min exceeded` }));
             return;
@@ -4839,7 +4839,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           res.end(JSON.stringify({ ok: true, message: 'shutting down' }));
           // Defer shutdown to let response flush
           setImmediate(() => {
-            console.log('[trilc] graceful shutdown via /shutdown');
+            console.log('[trirlc] graceful shutdown via /shutdown');
             process.exit(0);
           });
           return;
@@ -5025,12 +5025,12 @@ export function createTriRLCApp(env: TriRLCEnv) {
         await initChain.load();
         if (initChain.getState() === 'uninitialized') {
           await initChain.transitionTo('selfcheck', 'daemon');
-          console.log('[trilc:init] chain uninitialized → selfcheck（daemon 启动转移；探测待端点触发）');
+          console.log('[trirlc:init] chain uninitialized → selfcheck（daemon 启动转移；探测待端点触发）');
         } else {
-          console.log(`[trilc:init] chain resumed: ${initChain.getState()}（断点续跑）`);
+          console.log(`[trirlc:init] chain resumed: ${initChain.getState()}（断点续跑）`);
         }
       } catch (err) {
-        console.warn('[trilc:init] init chain load failed:', (err as Error).message);
+        console.warn('[trirlc:init] init chain load failed:', (err as Error).message);
       }
 
       // ── I4：daemon 重启 re-sync 检查（§6.6 尾部，只读 no-op）──
@@ -5049,11 +5049,11 @@ export function createTriRLCApp(env: TriRLCEnv) {
         env.port = addr.port;
       }
 
-      console.log(`[trilc] listening on :${env.port}`);
+      console.log(`[trirlc] listening on :${env.port}`);
       // S3 wave 2026-10-10 (DATA_DIR unification observability): log the
       // resolved store location once at startup — split-brain detection anchor
       // (dual-store regression would show two different paths across restarts).
-      console.log(`[trilc] data dir: ${env.dataDir}`);
+      console.log(`[trirlc] data dir: ${env.dataDir}`);
 
       // S7: Start mirror pusher (event-driven + 30s heartbeat)
       mirrorPusher.start();
@@ -5115,7 +5115,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           userMessage: '唤醒：查收待投信件并办理（投递/按需升级/回信），完成后简报办理结果。',
           cwd: env.dataDir, // 通道实例 DATA_DIR（%LOCALAPPDATA%/trilc-channel/）
         });
-        console.log(`[trilc] lead agent registered (channel mode): ${LEAD_AGENT_ID}`);
+        console.log(`[trirlc] lead agent registered (channel mode): ${LEAD_AGENT_ID}`);
       }
 
       heartbeatRunner.updateAgents(agents);
@@ -5123,7 +5123,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
       // LG-026-P3-R3/R4：信箱超时升级链 + ttl 到期扫描（session-reaper 同款内部 sweep）
       letterSweeper.start();
       publish({ type: "heartbeat:sent", nodeId: env.nodeId });
-      console.log(`[trilc] heartbeat runner started (${agents.length} agent${agents.length > 1 ? "s" : ""})`);
+      console.log(`[trirlc] heartbeat runner started (${agents.length} agent${agents.length > 1 ? "s" : ""})`);
 
       // ── Session Reaper: hourly sweep ──
       sessionReaper.start();
@@ -5131,21 +5131,21 @@ export function createTriRLCApp(env: TriRLCEnv) {
 
       // ── Cron Engine: load persisted jobs ──
       cronEngine.start().catch((err) => {
-        console.warn("[trilc] cron engine start failed:", (err as Error).message);
+        console.warn("[trirlc] cron engine start failed:", (err as Error).message);
       });
 
       // ── ACT2: Update check loop ──
       updateCheckLoop = startUpdateCheckLoop({
         repo: process.env.TRILC_GITHUB_REPO ?? 'MoRen9527/TriLC',
       });
-      console.log("[trilc] update check loop started");
+      console.log("[trirlc] update check loop started");
 
       // ── Signal handling (Linux detached runtime) ──
       // On Linux, the CLI sends SIGTERM as fallback after graceful /shutdown.
       // Handle both SIGTERM and SIGINT for clean daemon shutdown.
       const gracefulStop = async (signal: string) => {
-        console.log(`[trilc] received ${signal}, shutting down...`);
-        console.log('[trilc] cancelling all managed shell processes...');
+        console.log(`[trirlc] received ${signal}, shutting down...`);
+        console.log('[trirlc] cancelling all managed shell processes...');
         cancelAllShellProcesses();
         cronEngine.stop();
         sessionReaper.stop();
@@ -5322,7 +5322,7 @@ function validateModelAgainstRegistry(model: string): { valid: boolean; error?: 
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[trilc:model] cannot validate model "${model}": ${msg}`);
+    console.error(`[trirlc:model] cannot validate model "${model}": ${msg}`);
     return {
       valid: false,
       error: `Model registry unavailable — cannot validate "${model}": ${msg}`,
@@ -5342,8 +5342,8 @@ function validateModelRegistry(): void {
     const client = createModelClient();
     const models = client.listModels();
     if (models.length === 0) {
-      console.warn('[trilc:model] WARNING: model registry is empty — no providers configured, chat will fail');
-      console.warn('[trilc:model]         check API keys (DEEPSEEK_API_KEY, ANTHROPIC_API_KEY, etc.)');
+      console.warn('[trirlc:model] WARNING: model registry is empty — no providers configured, chat will fail');
+      console.warn('[trirlc:model]         check API keys (DEEPSEEK_API_KEY, ANTHROPIC_API_KEY, etc.)');
       return;
     }
 
@@ -5364,14 +5364,14 @@ function validateModelRegistry(): void {
     }
 
     if (missing.length > 0) {
-      console.warn(`[trilc:model] WARNING: model(s) not in registry: ${missing.join(', ')} — check provider API keys`);
+      console.warn(`[trirlc:model] WARNING: model(s) not in registry: ${missing.join(', ')} — check provider API keys`);
     }
     console.log(
-      `[trilc:model] registry check: ${models.length} models (${models.join(', ')})` +
+      `[trirlc:model] registry check: ${models.length} models (${models.join(', ')})` +
       (missing.length === 0 ? ', fallback chain ok' : ', fallback chain incomplete — see WARNING above'),
     );
   } catch (err) {
-    console.warn(`[trilc:model] registry check failed: ${err instanceof Error ? err.message : String(err)}`);
+    console.warn(`[trirlc:model] registry check failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -5516,7 +5516,7 @@ async function getAvailableModels(): Promise<ModelInfo[]> {
     _modelCache = { models, expiresAt: Date.now() + MODEL_CACHE_TTL_MS };
     return models;
   } catch (apiErr) {
-    console.warn(`[trilc] TriModel API unreachable (${apiErr instanceof Error ? apiErr.message : String(apiErr)}), falling back to library`);
+    console.warn(`[trirlc] TriModel API unreachable (${apiErr instanceof Error ? apiErr.message : String(apiErr)}), falling back to library`);
   }
 
   // Fallback: direct library import (TriModel npm package)
@@ -5535,9 +5535,9 @@ async function getAvailableModels(): Promise<ModelInfo[]> {
   } catch (err) {
     // C12: W30 lesson — never return hardcoded defaults when registry is unavailable.
     // A hardcoded default masks the root cause and causes "Unknown model" downstream.
-    console.error(`[trilc:model] model registry unavailable (API + library both failed): ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`[trirlc:model] model registry unavailable (API + library both failed): ${err instanceof Error ? err.message : String(err)}`);
     if (_modelCache) {
-      console.warn('[trilc:model] serving stale cached model list as last resort');
+      console.warn('[trirlc:model] serving stale cached model list as last resort');
       return _modelCache.models;
     }
     return [];

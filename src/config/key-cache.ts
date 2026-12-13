@@ -115,7 +115,7 @@ class FileKeyStorage implements KeyStorage {
       writeFileSync(this.filePath, JSON.stringify(cache, null, 2), { mode: 0o600 });
       // chmod on Windows is a no-op for S_IRUSR|S_IWUSR, but it's a best-effort call
     } catch (err) {
-      console.error('[trilc:keys] failed to write key cache:', err instanceof Error ? err.message : String(err));
+      console.error('[trirlc:keys] failed to write key cache:', err instanceof Error ? err.message : String(err));
     }
   }
 }
@@ -137,7 +137,7 @@ class EncryptedKeyStorage implements KeyStorage {
           if (parsed.keys && parsed.fetchedAt && parsed.expiresAt) {
             // Auto-migrate: encrypt in-place on read
             this.write(parsed);
-            console.log('[trilc:keys] migrated key cache from S3 (plaintext) to S2 (AES-256-GCM)');
+            console.log('[trirlc:keys] migrated key cache from S3 (plaintext) to S2 (AES-256-GCM)');
           }
           return parsed;
         }
@@ -155,7 +155,7 @@ class EncryptedKeyStorage implements KeyStorage {
         const raw = readFileSync(this.legacyFilePath, 'utf-8');
         const parsed = JSON.parse(raw) as KeyCache;
         if (parsed.keys && parsed.fetchedAt && parsed.expiresAt) {
-          console.log('[trilc:keys] legacy keys.json loaded (config-cache.json pending first pull)');
+          console.log('[trirlc:keys] legacy keys.json loaded (config-cache.json pending first pull)');
           return parsed;
         }
       }
@@ -163,7 +163,7 @@ class EncryptedKeyStorage implements KeyStorage {
     } catch (err) {
       // 域不匹配（跨机复制过的 cache）→ 解密失败=cache 无效丢弃（方案 §3.3
       // 「绝不静默用他域密文猜」）→ 调用方直落 tier3。归因 decrypt_failed。
-      console.error('[trilc:keys] failed to read/decrypt key cache (attribution: decrypt_failed):',
+      console.error('[trirlc:keys] failed to read/decrypt key cache (attribution: decrypt_failed):',
         err instanceof Error ? err.message : String(err));
       // CTO 裁 1(乙)（de6d49f8）：decrypt_failed daemon 侧 emit 点——cache 域
       // 不匹配（跨机复制）=此卡在本消费机未生效，回写 failed+归因码（§3.3；
@@ -183,9 +183,9 @@ class EncryptedKeyStorage implements KeyStorage {
           const backupPath = this.filePath + '.s3-backup-' + Date.now();
           try {
             copyFileSync(this.filePath, backupPath);
-            console.log(`[trilc:keys] legacy S3 key cache backed up to ${backupPath}`);
+            console.log(`[trirlc:keys] legacy S3 key cache backed up to ${backupPath}`);
           } catch {
-            console.warn('[trilc:keys] failed to backup legacy key cache');
+            console.warn('[trirlc:keys] failed to backup legacy key cache');
           }
         }
       }
@@ -200,7 +200,7 @@ class EncryptedKeyStorage implements KeyStorage {
       const encrypted = encrypt(plaintext);
       writeFileSync(this.filePath, encrypted, { mode: 0o600 });
     } catch (err) {
-      console.error('[trilc:keys] failed to write encrypted key cache:',
+      console.error('[trirlc:keys] failed to write encrypted key cache:',
         err instanceof Error ? err.message : String(err));
     }
   }
@@ -402,13 +402,13 @@ async function reportCardStatus(state: 'applied' | 'failed', error?: string): Pr
         body: JSON.stringify({ state, ...(error ? { error } : {}) }),
       });
       if (!res.ok) {
-        console.warn(`[trilc:keys] status report ${state} → ${res.status} (non-blocking)`);
+        console.warn(`[trirlc:keys] status report ${state} → ${res.status} (non-blocking)`);
       }
     } finally {
       clearTimeout(timeout);
     }
   } catch (err) {
-    console.warn('[trilc:keys] status report failed (non-blocking):', err instanceof Error ? err.message : String(err));
+    console.warn('[trirlc:keys] status report failed (non-blocking):', err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -418,18 +418,18 @@ export function getKeyCache(): KeyCache | null {
   if (!_keyCache) return null;
   // TK-017-fix: expired cache is still usable as fallback when TriModel is offline.
   // Only return null if cache is excessively stale (>7 days past expiry).
-  // The design intent: TriModel provides keys online; trilc works offline with cache.
+  // The design intent: TriModel provides keys online; trirlc works offline with cache.
   // （LG-058 N3 注：方案 §4.1「tier2 过期→tier3」以现役 stale 宽限实现——
   // stale 期 cache 仍供 env apply（tier2.5 语义），7 天硬限后丢弃直落 tier3。
   // R-HY 问7「不阻塞本域面运行」优先；候门审注记。）
   const expired = Date.now() > _keyCache.expiresAt;
   const maxStaleMs = 7 * 24 * 60 * 60 * 1000; // 7 days
   if (expired && Date.now() - _keyCache.expiresAt > maxStaleMs) {
-    console.warn('[trilc:keys] key cache excessively stale (>7d), discarding');
+    console.warn('[trirlc:keys] key cache excessively stale (>7d), discarding');
     return null;
   }
   if (expired) {
-    console.warn(`[trilc:keys] key cache expired ${Math.round((Date.now() - _keyCache.expiresAt) / 3600_000)}h ago — using stale cache until refresh succeeds`);
+    console.warn(`[trirlc:keys] key cache expired ${Math.round((Date.now() - _keyCache.expiresAt) / 3600_000)}h ago — using stale cache until refresh succeeds`);
   }
   return _keyCache;
 }
@@ -482,11 +482,11 @@ export async function initKeyCache(apiUrl: string, dataDir: string, apiToken?: s
   const storageMode = process.env.TRIMODEL_KEY_STORAGE_MODE ?? 's2';
   if (storageMode === 's3') {
     _storage = new FileKeyStorage(filePath, legacyFilePath);
-    console.log('[trilc:keys] using S3 plaintext storage mode (TRIMODEL_KEY_STORAGE_MODE=s3)');
+    console.log('[trirlc:keys] using S3 plaintext storage mode (TRIMODEL_KEY_STORAGE_MODE=s3)');
   } else if (!canDeriveKey()) {
     // S2 requested but key derivation unavailable → fallback to S3
     _storage = new FileKeyStorage(filePath, legacyFilePath);
-    console.warn('[trilc:keys] S2 encryption requested but key derivation unavailable — falling back to S3');
+    console.warn('[trirlc:keys] S2 encryption requested but key derivation unavailable — falling back to S3');
   } else {
     _storage = new EncryptedKeyStorage(filePath, legacyFilePath);
   }
@@ -494,7 +494,7 @@ export async function initKeyCache(apiUrl: string, dataDir: string, apiToken?: s
   // 1. Load cached config from disk (tier2)
   _keyCache = _storage.read();
   if (_keyCache) {
-    console.log(`[trilc:keys] loaded cached config (${Object.keys(_keyCache.keys).length} providers), expires ${new Date(_keyCache.expiresAt).toISOString()}`);
+    console.log(`[trirlc:keys] loaded cached config (${Object.keys(_keyCache.keys).length} providers), expires ${new Date(_keyCache.expiresAt).toISOString()}`);
   }
 
   // 2. Pull from TriModel card API (tier1)
@@ -513,7 +513,7 @@ export async function initKeyCache(apiUrl: string, dataDir: string, apiToken?: s
     };
     _storage?.write(_keyCache);
     recordFetchSuccess();
-    console.log(`[trilc:keys] model relay (card absent): default=${pull.defaultModel}`);
+    console.log(`[trirlc:keys] model relay (card absent): default=${pull.defaultModel}`);
   } else if (pull.ok) {
     _keyCache = {
       keys: pull.keys,
@@ -525,7 +525,7 @@ export async function initKeyCache(apiUrl: string, dataDir: string, apiToken?: s
     };
     _storage.write(_keyCache);
     recordFetchSuccess();
-    console.log(`[trilc:keys] pulled fresh config (${Object.keys(pull.keys).length} providers):`, sanitizeKeysForLog(_keyCache));
+    console.log(`[trirlc:keys] pulled fresh config (${Object.keys(pull.keys).length} providers):`, sanitizeKeysForLog(_keyCache));
     // §三 时序：生效读数回写（applied）——fire-and-forget，admin 凭据缺席=跳过
     void reportCardStatus('applied');
   } else {
@@ -536,9 +536,9 @@ export async function initKeyCache(apiUrl: string, dataDir: string, apiToken?: s
       void reportCardStatus('failed', 'pull_denied');
     }
     if (_keyCache) {
-      console.warn(`[trilc:keys] pull failed, using cached config (attribution: ${pull.attribution ?? 'network'}): ${pull.message}`);
+      console.warn(`[trirlc:keys] pull failed, using cached config (attribution: ${pull.attribution ?? 'network'}): ${pull.message}`);
     } else {
-      console.error(`[trilc:keys] no cached config and pull failed (attribution: ${pull.attribution ?? 'network'}) — chat will use env/defaults (tier3): ${pull.message}`);
+      console.error(`[trirlc:keys] no cached config and pull failed (attribution: ${pull.attribution ?? 'network'}) — chat will use env/defaults (tier3): ${pull.message}`);
     }
   }
 
@@ -554,7 +554,7 @@ function startRefreshTimer(apiUrl: string, intervalS: number, apiToken?: string)
   const intervalMs = intervalS * 1000;
   const staggerMs = Math.floor(Math.random() * STAGGER_MAX_MS);
 
-  console.log(`[trilc:keys] refresh timer: every ${intervalS}s (first in ${Math.round(staggerMs / 1000)}s stagger)`);
+  console.log(`[trirlc:keys] refresh timer: every ${intervalS}s (first in ${Math.round(staggerMs / 1000)}s stagger)`);
 
   _refreshTimer = setTimeout(() => {
     // First refresh after stagger
@@ -585,12 +585,12 @@ async function doRefresh(apiUrl: string, apiToken?: string): Promise<RefreshMode
     };
     _storage?.write(_keyCache);
     recordFetchSuccess();
-    console.log(`[trilc:keys] model relay refresh (card absent): default=${pull.defaultModel}`);
+    console.log(`[trirlc:keys] model relay refresh (card absent): default=${pull.defaultModel}`);
     if (_onKeyCacheUpdated) {
       try {
         _onKeyCacheUpdated(_keyCache);
       } catch (err) {
-        console.warn('[trilc:keys] onKeyCacheUpdated callback failed:', err instanceof Error ? err.message : String(err));
+        console.warn('[trirlc:keys] onKeyCacheUpdated callback failed:', err instanceof Error ? err.message : String(err));
       }
     }
     return 'model-relay';
@@ -600,7 +600,7 @@ async function doRefresh(apiUrl: string, apiToken?: string): Promise<RefreshMode
     if (pull.attribution === 'pull_denied') {
       void reportCardStatus('failed', 'pull_denied');
     }
-    console.warn(`[trilc:keys] refresh failed (attribution: ${pull.attribution ?? 'network'}): ${pull.message}`);
+    console.warn(`[trirlc:keys] refresh failed (attribution: ${pull.attribution ?? 'network'}): ${pull.message}`);
     return 'failed';
   }
   _keyCache = {
@@ -613,14 +613,14 @@ async function doRefresh(apiUrl: string, apiToken?: string): Promise<RefreshMode
   };
   _storage?.write(_keyCache);
   recordFetchSuccess();
-  console.log(`[trilc:keys] refreshed config:`, sanitizeKeysForLog(_keyCache));
+  console.log(`[trirlc:keys] refreshed config:`, sanitizeKeysForLog(_keyCache));
   void reportCardStatus('applied');
   // TK-011: Notify external consumers of updated key cache
   if (_onKeyCacheUpdated) {
     try {
       _onKeyCacheUpdated(_keyCache);
     } catch (err) {
-      console.warn('[trilc:keys] onKeyCacheUpdated callback failed:', err instanceof Error ? err.message : String(err));
+      console.warn('[trirlc:keys] onKeyCacheUpdated callback failed:', err instanceof Error ? err.message : String(err));
     }
   }
   return 'full';
@@ -797,7 +797,7 @@ export function clearKeyCache(): CacheClearResult {
         rmSync(p, { force: true });
         removed.push(p);
       } catch (err) {
-        console.warn(`[trilc:keys] cache clear failed for ${p}:`, err instanceof Error ? err.message : String(err));
+        console.warn(`[trirlc:keys] cache clear failed for ${p}:`, err instanceof Error ? err.message : String(err));
       }
     }
   }

@@ -12,7 +12,7 @@ import { runHeartbeatAgent } from "../heartbeat/agent-runner.js";
 import type { SessionRecord } from "../session-store/types.js";
 import { publish } from "../localbus/bus.js";
 
-const LOG_PREFIX = "[trilc:cron]";
+const LOG_PREFIX = "[trirlc:cron]";
 
 export const MAX_TIMER_DELAY_MS = 60_000;
 export const MIN_REFIRE_GAP_MS = 2_000;

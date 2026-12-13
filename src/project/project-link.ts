@@ -1,7 +1,7 @@
 // ── Project Link / Claim / Inspect 执行体 ──
 // design-v2 §五.1 链路五步（检测→关联判定→认领→建立→去重）+ 注入/验证落地
 // （i3-1 拆解 §二端点契约）：daemon 端点单执行体（git 单身份，OBS-20260814-002），
-// TriPilot / trilc chat 两入口只发指令。
+// TriPilot / trirlc chat 两入口只发指令。
 //
 // link 六步原子序（同一请求内完成，无独立热更新端点）：
 //   1 检测     目标路径形态判别（不存在/空目录/.git 文件/.git 目录/非 git）
@@ -372,7 +372,7 @@ async function crossValidateWithGit(
     if (!isInside(normalize(wt.gitdir), mainWorktreesGitdir)) continue; // 他主检出登记项跳过
     if (!live.has(normalize(wt.path))) {
       console.log(
-        `[trilc:project] cross-validate: registry entry not in git worktree list — dropping registration for ${wt.path}（不删磁盘）`,
+        `[trirlc:project] cross-validate: registry entry not in git worktree list — dropping registration for ${wt.path}（不删磁盘）`,
       );
       await deps.registry.unregisterWorktree(projectKey, wt.path);
     }
@@ -475,7 +475,7 @@ async function doLink(deps: ProjectLinkDeps, req: LinkRequest, runId: string): P
       const coRes = await git(['-C', cloneTarget, 'checkout', project.defaultBranch]);
       if (coRes.code !== 0) {
         // defaultBranch 不存在于远端 → 保持 clone 默认分支（不阻塞；登记真源记录实际分支）
-        console.log(`[trilc:project] defaultBranch ${project.defaultBranch} checkout failed — keep clone default: ${coRes.stderr}`);
+        console.log(`[trirlc:project] defaultBranch ${project.defaultBranch} checkout failed — keep clone default: ${coRes.stderr}`);
       }
     }
     try {
@@ -642,7 +642,7 @@ async function doLink(deps: ProjectLinkDeps, req: LinkRequest, runId: string): P
       await deps.registry.unregisterWorktree(projectKey, worktreePath);
     } catch (unregErr) {
       rollbackOk = false;
-      console.error(`[trilc:project] rollback unregister failed: ${(unregErr as Error).message}`);
+      console.error(`[trirlc:project] rollback unregister failed: ${(unregErr as Error).message}`);
     }
     const removed = await rollbackWorktree(deps, mainPath, targetPath, worktreeAdded);
     if (!removed) rollbackOk = false;
@@ -665,11 +665,11 @@ async function rollbackWorktree(
   const res = await git(['-C', mainPath, 'worktree', 'remove', targetPath]);
   if (res.code !== 0) {
     console.error(
-      `[trilc:project] rollback worktree remove failed（非 --force，保留现场待人工处理）：${targetPath} — ${res.stderr}`,
+      `[trirlc:project] rollback worktree remove failed（非 --force，保留现场待人工处理）：${targetPath} — ${res.stderr}`,
     );
     return false;
   }
-  console.log(`[trilc:project] rollback: worktree removed（非 --force）：${targetPath}`);
+  console.log(`[trirlc:project] rollback: worktree removed（非 --force）：${targetPath}`);
   return true;
 }
 

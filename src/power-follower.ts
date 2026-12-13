@@ -139,7 +139,7 @@ export interface PowerFollowerOpts {
   primaryUrl: string;
   pollMs: number;
   staleMs: number;
-  /** 常规观测行（态变化/恢复）；默认 console.log('[trilc:follow] …')。 */
+  /** 常规观测行（态变化/恢复）；默认 console.log('[trirlc:follow] …')。 */
   log?: (line: string) => void;
   /** urgent 告警行（段首）；默认 console.error。 */
   warn?: (line: string) => void;
@@ -159,8 +159,8 @@ const GATE_WHITELIST: readonly FollowGate[] = ["none", "soft", "hard"];
 export function startPowerFollower(opts: PowerFollowerOpts): PowerFollowerHandle {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const now = opts.now ?? (() => Date.now());
-  const log = opts.log ?? ((line: string) => console.log(`[trilc:follow] ${line}`));
-  const warn = opts.warn ?? ((line: string) => console.error(`[trilc:follow] URGENT ${line}`));
+  const log = opts.log ?? ((line: string) => console.log(`[trirlc:follow] ${line}`));
+  const warn = opts.warn ?? ((line: string) => console.error(`[trirlc:follow] URGENT ${line}`));
 
   let rt: FollowerRuntimeState = initialFollowerState();
   let lastPollAt: string | null = null;

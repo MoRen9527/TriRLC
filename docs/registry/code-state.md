@@ -167,7 +167,7 @@
 
 ### CLI 文本化流程（`src/company/init-cli-flow.ts`）
 
-- trilc chat 启动时 chain/status 呈初始化阶段 → 文本化流程（selfcheck 诊断卡 blocked 置顶 + 组合规则注记 → 编号多选（默认 D1 五岗）→ CEO 名/员工名问答（REQ-016 已答不重复问）→ 汇总确认 → assemble 提交，entry=trilc-chat）。
+- trirlc chat 启动时 chain/status 呈初始化阶段 → 文本化流程（selfcheck 诊断卡 blocked 置顶 + 组合规则注记 → 编号多选（默认 D1 五岗）→ CEO 名/员工名问答（REQ-016 已答不重复问）→ 汇总确认 → assemble 提交，entry=trilc-chat）。
 - 员工 `--agent` 会话路径不动；流程只渲染 + 发 daemon 端点指令。
 
 ### 测试与冒烟
@@ -227,7 +227,7 @@
 
 - `POST /internal/v1/init/sync/run`（链态门 + 防重入 + 400/409/422/500 分类）+ `GET /internal/v1/init/sync/status`；启动 re-sync 检查挂 start()（只读）。
 - localbus 事件族增 `init:sync-*` 四型（bus.ts）。
-- trilc chat 文本流程（`init-cli-flow.ts`）：SYNC 阶段状态呈现 + 触发问答 + 五维结果行 + applied 收敛轮询（≤90s）；零本地执行（只渲染 + 发 daemon 端点指令）。
+- trirlc chat 文本流程（`init-cli-flow.ts`）：SYNC 阶段状态呈现 + 触发问答 + 五维结果行 + applied 收敛轮询（≤90s）；零本地执行（只渲染 + 发 daemon 端点指令）。
 - TriPilot 初始化阶段卡（`TriPilot/src/extension.ts` + `media/main.js`）：syncStatus 数据面（sync/status 直通）+ initSyncRun 指令面（POST sync/run entry=tripilot）+ 逐维三态 live 行（init:sync-progress 事件驱动）+ applied 收敛徽标；零本地执行。
 
 ### 测试与基线
@@ -253,14 +253,14 @@
 - readyForConfirm = l1 && l2 && l3 全 ok（§2.8 验收口径：协同开启成功 = 三元素一致 + 一次确认）。
 - TriMMC status 端点增 additive `project` 字段（applied project 维内容，L1 服务器侧事实源）。
 - 单测 +11：三面一致全绿 / repoUrl 错误仓 / worktree 指纹呈现 + 服务器侧不一致 / fleet 落后 / 降级口径 / 未 applied 未就绪 / 本地 bundle 缺失 / confirm 成功转移 ready + 快照 + 事件 / 409 notReady 附 check / 409 chainState / 防重入并发。全量 409/410（1 fail 同既有缺口）。
-- 两入口渲染：trilc chat CONFIRM 文本流程（L1-L4 呈现 + 红差异 + 诊断入口 + 确认问答）+ TriPilot 确认卡（三元素同显 + HEAD 徽标 + 未就绪提示 + 确认按钮门禁禁用态）；零本地执行。
+- 两入口渲染：trirlc chat CONFIRM 文本流程（L1-L4 呈现 + 红差异 + 诊断入口 + 确认问答）+ TriPilot 确认卡（三元素同显 + HEAD 徽标 + 未就绪提示 + 确认按钮门禁禁用态）；零本地执行。
 
 ### firstCollab 推进写入面（`src/company/init-first-collab.ts`，I5）
 
 - **I5 新增（本树唯一代码增量，i5-1 §五）**：`POST /internal/v1/init/ready/first-collab`（internal localhost-only 面——daemon 只绑定 127.0.0.1）+ `init-chain.ts updateReady` 快照回写（与 updateSync/updateConfirm 同形态；零 schema 字段新增，ReadyPhase 三态 I1 已预留）。
 - 链态门：chainState == 'ready' 否则 409 { chainState }；载荷 `{ status: 'triggered' | 'passed', note?: string }`（note 不持久——零 schema 新增纪律，证据面归 OP/验收执行本 verify/ 留档）。
 - 合法转移：pending→triggered→passed 恰好 +1 步推进；跳级/回退 409 illegalTransition；同 status 重放幂等 no-op 200（不写状态、eventSeq 不增长）。
-- transitionTo 转移表零改动（门禁 7）；两入口（TriPilot/trilc chat）零执行增量，只读呈现 firstCollab 状态（门禁 6）。
+- transitionTo 转移表零改动（门禁 7）；两入口（TriPilot/trirlc chat）零执行增量，只读呈现 firstCollab 状态（门禁 6）。
 - 单测 +6：链态门 409 / 合法转移逐级 / 跳级拒绝 / 回退拒绝 / 重放幂等 / 载荷校验。全量 415/416（1 fail = test/tui/components.test.ts 环境缺口既有，基线 409/410 口径不退化）。
 
 ### TUI ACP 子进程面（`src/tui/acp/` + `src/tui/hooks/useAcpSession.ts`，D' 段 1）

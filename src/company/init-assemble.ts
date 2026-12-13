@@ -5,7 +5,7 @@
 //   ③ 提交段（公司态先、链路态后）→ ④ 事件发布（init:step-event）。
 //
 // 零本地执行契约（W30 沿用）：装配动作只在 daemon 端点内发生；TriPilot /
-// trilc chat 两入口只发指令（本端点载荷），不写文件、不执行装配。
+// trirlc chat 两入口只发指令（本端点载荷），不写文件、不执行装配。
 //
 // 阶段门禁口径（i2-1 §一.2 字面 + CTO A' 裁决 2026-08-14）：
 //   - chainState === 'onboarding' → 放行；
@@ -583,7 +583,7 @@ export const INIT_MODE_CHAIN_STATES: readonly ChainState[] = [
 
 const INIT_MODE_STAGE_HINTS: Partial<Record<ChainState, string>> = {
   selfcheck: '自检阶段：查看/等待自检结果（chain/status 的 phaseDetail.selfcheck）；自检由 daemon 端点触发，通过后进入公司开张。',
-  onboarding: '公司开张阶段：引导 CEO 在 TriPilot 面板阶段卡或 trilc chat 初始化流程中选择员工岗位并起名；装配由 daemon 端点 POST /internal/v1/init/assemble 执行。',
+  onboarding: '公司开张阶段：引导 CEO 在 TriPilot 面板阶段卡或 trirlc chat 初始化流程中选择员工岗位并起名；装配由 daemon 端点 POST /internal/v1/init/assemble 执行。',
   'project-link': '项目面初始化阶段：引导 CEO 完成项目源选择（本地仓 / GitHub 链接）与 worktree 建立。',
   sync: '五维同步阶段：等待/推进与 TriMMC 的公司、模型、key、员工、项目同步。',
   confirm: '协同确认阶段：三方比对确认后进入可协同态。',
@@ -600,7 +600,7 @@ export function buildInitModeSystemPrompt(chainState: ChainState): string | null
   return [
     '你是 TriCade 安装初始化阶段的会话助手。公司初始化链路当前阶段：' + chainState + '。',
     '',
-    '- 结构化初始化流程由两入口承载（TriPilot 面板阶段卡 / trilc chat 初始化流程）；你只负责指引与答疑，不执行任何装配、探测或文件写动作（零本地执行契约）。',
+    '- 结构化初始化流程由两入口承载（TriPilot 面板阶段卡 / trirlc chat 初始化流程）；你只负责指引与答疑，不执行任何装配、探测或文件写动作（零本地执行契约）。',
     '- 状态真源（只读，daemon 端点）：',
     '  - GET /internal/v1/init/chain/status — 链路状态与阶段快照',
     '  - GET /internal/v1/init/role-catalog — 岗位目录（结构化员工选择载荷）',

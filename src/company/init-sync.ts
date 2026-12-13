@@ -20,7 +20,7 @@
 //      原子写 {mainCheckoutPath}/docs/registry/init-sync/sync-config.json
 //      （tmp→rename）→ git add → diff --cached --quiet（无变化跳过 commit）
 //      → commit（-c user.name="TriLC Init Sync" -c user.email=
-//      "trilc@tri.company"，绝不使用环境 git 身份）→ push origin dev &&
+//      "trirlc@tri.company"，绝不使用环境 git 身份）→ push origin dev &&
 //      push sg-server dev（双远端；任一失败 = 失败分类 + sync-pending
 //      挂起，sync/run 可重跑）。
 //   5. 成功路径：phaseDetail.sync.status='pushed' + bundleId 快照回写 →
@@ -230,7 +230,7 @@ async function collectModel(deps: InitSyncDeps, keyCache: KeyCache | null): Prom
       }));
     }
   } catch (err) {
-    console.warn(`[trilc:init-sync] model fetch failed: ${(err as Error).message}`);
+    console.warn(`[trirlc:init-sync] model fetch failed: ${(err as Error).message}`);
   }
   if (catalog.length === 0 && !keyCache) {
     return {
@@ -284,7 +284,7 @@ async function collectEmployees(deps: InitSyncDeps): Promise<BundleDim<BundleEmp
     const unknown = roster.filter((e) => !known.has(e.roleId));
     if (unknown.length > 0) {
       console.warn(
-        `[trilc:init-sync] employees roster has unknown roleIds (dropped from bundle): ${unknown.map((e) => e.roleId).join(', ')}`,
+        `[trirlc:init-sync] employees roster has unknown roleIds (dropped from bundle): ${unknown.map((e) => e.roleId).join(', ')}`,
       );
     }
     roster = roster.filter((e) => known.has(e.roleId));
@@ -419,7 +419,7 @@ async function commitAndPush(
     const commitRes = await git([
       '-C', mainCheckoutPath,
       '-c', 'user.name=TriLC Init Sync',
-      '-c', 'user.email=trilc@tri.company',
+      '-c', 'user.email=trirlc@tri.company',
       'commit', '-m', `chore(init-sync): five-dim sync bundle ${bundle.bundleId.slice(0, 8)}`,
     ]);
     if (commitRes.code !== 0) {
@@ -584,7 +584,7 @@ async function doInitSync(deps: InitSyncDeps, entry: SyncEntry, runId: string): 
       try {
         await deps.chain.updateSync({ status: 'failed', bundleId: bundle.bundleId });
       } catch (chainErr) {
-        console.warn(`[trilc:init-sync] chain snapshot failed: ${(chainErr as Error).message}`);
+        console.warn(`[trirlc:init-sync] chain snapshot failed: ${(chainErr as Error).message}`);
       }
       return fail(err.classification, err.message, err.status, err.retryable);
     }
@@ -715,22 +715,22 @@ export async function runStartupResyncCheck(deps: InitSyncDeps): Promise<void> {
     }
     if (!localBundleId) {
       if (state === 'sync') {
-        console.log('[trilc:init-sync] daemon restart: chainState=sync but no local bundle — 面板「待补」提示（正常断点态，可 sync/run 重跑）');
+        console.log('[trirlc:init-sync] daemon restart: chainState=sync but no local bundle — 面板「待补」提示（正常断点态，可 sync/run 重跑）');
       } else {
-        console.log('[trilc:init-sync] daemon restart: chainState=confirm but no local bundle — 待 sync/status 轮询确认');
+        console.log('[trirlc:init-sync] daemon restart: chainState=confirm but no local bundle — 待 sync/status 轮询确认');
       }
       return;
     }
     const remote = await fetchRemoteSyncStatus(deps);
     if (!remote) return; // 远程不可达静默
     if (remote.appliedBundleId === localBundleId) {
-      console.log(`[trilc:init-sync] daemon restart: local bundle ${localBundleId} already applied on server — no-op`);
+      console.log(`[trirlc:init-sync] daemon restart: local bundle ${localBundleId} already applied on server — no-op`);
     } else {
       console.log(
-        `[trilc:init-sync] daemon restart: local bundle ${localBundleId} pushed, server applied=${remote.appliedBundleId ?? 'null'}（fleet apply 每 15min 收敛）`,
+        `[trirlc:init-sync] daemon restart: local bundle ${localBundleId} pushed, server applied=${remote.appliedBundleId ?? 'null'}（fleet apply 每 15min 收敛）`,
       );
     }
   } catch (err) {
-    console.warn('[trilc:init-sync] startup resync check failed (read-only):', (err as Error).message);
+    console.warn('[trirlc:init-sync] startup resync check failed (read-only):', (err as Error).message);
   }
 }

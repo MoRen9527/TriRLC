@@ -5,7 +5,7 @@
 // Uses user-scoped systemd (systemctl --user) — no root/sudo required.
 // Unit file staged at ~/.config/systemd/user/trilc.service.
 //
-// Log prefix: [trilc:daemon]
+// Log prefix: [trirlc:daemon]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
@@ -19,7 +19,7 @@ import type {
   DaemonServiceStartResult,
 } from "./service.js";
 
-const LOG_PREFIX = "[trilc:daemon]";
+const LOG_PREFIX = "[trirlc:daemon]";
 
 // ── Path helpers ──
 

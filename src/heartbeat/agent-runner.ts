@@ -174,12 +174,12 @@ export async function runHeartbeatAgent(
 
     const durationMs = Date.now() - startTime;
     console.log(
-      `[trilc:heartbeat] agent=${agentId} completed in ${durationMs}ms`,
+      `[trirlc:heartbeat] agent=${agentId} completed in ${durationMs}ms`,
     );
     return { status: "ran", durationMs };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[trilc:heartbeat] agent ${agentId} failed:`, msg);
+    console.error(`[trirlc:heartbeat] agent ${agentId} failed:`, msg);
 
     try {
       sessionStore.updateSessionStatus(sessionId, "interrupted");
