@@ -37,7 +37,7 @@ Commands:
   restart            Restart daemon (stop → start)    trilc restart [--port 8711]
   status             Show daemon status               trilc status [--port 8711]
   run                Run daemon in foreground         trilc run [--port 8711]
-  chat               Start TUI chat (auto-starts daemon) trilc chat [--port 8711] [--agent &lt;id&gt;] [--resume &lt;id&gt;] [--permission-mode &lt;mode&gt;]
+  chat               Start TUI chat (auto-starts daemon) trirlc chat [--port 8711] [--agent &lt;id&gt;] [--resume &lt;id&gt;] [--permission-mode &lt;mode&gt;]
   list-sessions      List all saved sessions            trilc list-sessions [--port 8711]
   session compact    Compact a session's messages         trilc session compact <id>
   install-service    Register as Windows Service       trilc install-service [--name TriLC] [--displayName "..."]
@@ -642,11 +642,11 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   if (!agent) {
     try {
       const { runInitCliFlow } = await import('./company/init-cli-flow.js');
-      console.log('[trilc:init] 提示：任意阶段想重来，退出后运行 trilc chat reset（或 trilc chat reset --include-project 同时清项目关联）');
+      console.log('[trilc:init] 提示：任意阶段想重来，退出后运行 trirlc chat reset（或 trirlc chat reset --include-project 同时清项目关联）');
       const flow = await runInitCliFlow(port);
       // 2026-08-16 CEO UX：链在 selfcheck 未触发即跳过 → 留在 shell（不进 TUI 聊天）
       if (flow.outcome === 'skipped' && String(flow.detail || '').includes('selfcheck not triggered')) {
-        console.log('[trilc:init] 未触发自检 — 退出（回到终端；trilc chat 随时再进）。');
+        console.log('[trilc:init] 未触发自检 — 退出（回到终端；trirlc chat 随时再进）。');
         return;
       }
       if (flow.outcome === 'assembled') {
@@ -654,7 +654,7 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
         // v2.1 衔接（2026-08-16）：开张后链态已 project-link——直接串联项目流程（免重启 chat）
         const { runInitCliFlow: continueFlow } = await import('./company/init-cli-flow.js');
         const next = await continueFlow(port);
-        console.log(`[trilc] 项目流程结束（outcome=${next.outcome}）— 五维同步/确认请重新运行 trilc chat 继续。`);
+        console.log(`[trilc] 项目流程结束（outcome=${next.outcome}）— 五维同步/确认请重新运行 trirlc chat 继续。`);
       }
     } catch (err) {
       console.warn('[trilc] init cli flow failed, falling back to chat:', (err as Error).message);
@@ -851,7 +851,7 @@ async function cmdListSessions(port: number): Promise<void> {
         for (const s of json.sessions) {
           console.log(`${s.id.padEnd(28)} ${s.status.padEnd(10)} ${s.createdAt}`);
         }
-        console.log(`\nResume a session: trilc chat --resume <id>`);
+        console.log(`\nResume a session: trirlc chat --resume <id>`);
       }
     } else {
       console.log('No sessions available.');
