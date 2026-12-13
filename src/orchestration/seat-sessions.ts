@@ -132,10 +132,21 @@ export class SeatSessionManager {
     }) as ChildProcessWithoutNullStreams;
     const proc: SeatProc = { child, def, sessionId: resumeId, lastAssistant: '', waiters: [], restarts: resumeId ? 1 : 0 };
     (child as unknown as { startedAtMs?: number }).startedAtMs = Date.now();
+    try {
+      const logDir = join(dataDir(), 'daemon');
+      mkdirSync(logDir, { recursive: true });
+      appendFileSync(join(logDir, `seat-${def.seat}.log`), `[lifecycle] spawn pid=${child.pid} resume=${resumeId ?? '(new)'} at ${new Date().toISOString()}\n`, { encoding: 'utf-8' });
+    } catch { /* 日志面零阻断 */ }
     const rl = createInterface({ input: child.stdout, terminal: false });
     rl.on('line', (line) => {
       const t = line.trim();
       if (!t) return;
+      // 协议行落 seat 日志（与 stderr 同卷·可见跟窗/诊断面消费）
+      try {
+        const logDir = join(dataDir(), 'daemon');
+        mkdirSync(logDir, { recursive: true });
+        appendFileSync(join(logDir, `seat-${def.seat}.log`), `[proto] ${t}\n`, { encoding: 'utf-8' });
+      } catch { /* 日志面零阻断 */ }
       let obj: Record<string, unknown> | null = null;
       try { obj = JSON.parse(t) as Record<string, unknown>; } catch { return; } // 非 JSON 噪声容忍跳过
       if (!obj) return;
@@ -169,6 +180,10 @@ export class SeatSessionManager {
       } catch { /* 日志面零阻断 */ }
     });
     child.on('exit', () => {
+      try {
+        const logDir = join(dataDir(), 'daemon');
+        appendFileSync(join(logDir, `seat-${def.seat}.log`), `[lifecycle] exit at ${new Date().toISOString()}\n`, { encoding: 'utf-8' });
+      } catch { /* 日志面零阻断 */ }
       for (const w of proc.waiters.splice(0)) {
         clearTimeout(w.timer);
         w.resolve({ ok: false, reply: '', sessionId: proc.sessionId, error: `seat ${def.seat} process exited` });
