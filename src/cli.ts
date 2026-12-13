@@ -29,26 +29,26 @@ const REGRUN_VALUE = 'TriLC';
 function printHelp(): void {
   console.log(`TriRLC (Local Controller) — TriMetaverse Desktop Daemon
 
-Usage: trilc <command> [options]
+Usage: trirlc <command> [options]
 
 Commands:
-  start              Start daemon in background       trilc start [--port 8711]
-  stop               Stop background daemon           trilc stop
-  restart            Restart daemon (stop → start)    trilc restart [--port 8711]
-  status             Show daemon status               trilc status [--port 8711]
-  run                Run daemon in foreground         trilc run [--port 8711]
+  start              Start daemon in background       trirlc start [--port 8711]
+  stop               Stop background daemon           trirlc stop
+  restart            Restart daemon (stop → start)    trirlc restart [--port 8711]
+  status             Show daemon status               trirlc status [--port 8711]
+  run                Run daemon in foreground         trirlc run [--port 8711]
   chat               Start TUI chat (auto-starts daemon) trirlc chat [--port 8711] [--agent &lt;id&gt;] [--resume &lt;id&gt;] [--permission-mode &lt;mode&gt;]
-  list-sessions      List all saved sessions            trilc list-sessions [--port 8711]
-  session compact    Compact a session's messages         trilc session compact <id>
-  install-service    Register as Windows Service       trilc install-service [--name TriLC] [--displayName "..."]
-  uninstall-service  Unregister Windows Service        trilc uninstall-service [--name TriLC]
-  install-regrun     Register to Registry Run (no-admin) trilc install-regrun
-  uninstall-regrun   Remove from Registry Run           trilc uninstall-regrun
-  daemon             OS-level daemon management         trilc daemon <install|uninstall|stage|status>
-  cron               Cron job management                trilc cron <add|list|update|remove|run|log|status>
-  config             TriModel config page family (LG-058) trilc config <pull|show|verify|cache show|cache clear>
-  mcp                MCP server management               trilc mcp <add|remove|list|status>
-  watchdog           Start watchdog supervisor process   trilc watchdog [--port 8711] [--data-dir <path>]
+  list-sessions      List all saved sessions            trirlc list-sessions [--port 8711]
+  session compact    Compact a session's messages         trirlc session compact <id>
+  install-service    Register as Windows Service       trirlc install-service [--name TriLC] [--displayName "..."]
+  uninstall-service  Unregister Windows Service        trirlc uninstall-service [--name TriLC]
+  install-regrun     Register to Registry Run (no-admin) trirlc install-regrun
+  uninstall-regrun   Remove from Registry Run           trirlc uninstall-regrun
+  daemon             OS-level daemon management         trirlc daemon <install|uninstall|stage|status>
+  cron               Cron job management                trirlc cron <add|list|update|remove|run|log|status>
+  config             TriModel config page family (LG-058) trirlc config <pull|show|verify|cache show|cache clear>
+  mcp                MCP server management               trirlc mcp <add|remove|list|status>
+  watchdog           Start watchdog supervisor process   trirlc watchdog [--port 8711] [--data-dir <path>]
 
 Options:
   --port <n>          Port for HTTP server (default: ${DEFAULT_PORT})
@@ -147,7 +147,7 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
   if (permissionMode !== undefined) {
     const validModes = ['default', 'acceptEdits', 'auto', 'dontAsk', 'bypass', 'plan'];
     if (!validModes.includes(permissionMode)) {
-      console.error(`[trilc] invalid permission mode: "${permissionMode}". Valid: ${validModes.join(', ')}`);
+      console.error(`[trirlc] invalid permission mode: "${permissionMode}". Valid: ${validModes.join(', ')}`);
       process.exit(1);
     }
   }
@@ -156,10 +156,10 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
   // override bypass to default (bypass is interactive and unsafe for -p).
   if (printMode && !permissionMode) {
     permissionMode = 'default';
-    console.log('[trilc] -p mode: permission mode defaulting to "default" (non-interactive)');
+    console.log('[trirlc] -p mode: permission mode defaulting to "default" (non-interactive)');
   }
   if (printMode && (permissionMode === 'bypass' || permissionMode === 'bypassPermissions')) {
-    console.error('[trilc] -p mode: permission mode "bypass" is not allowed in non-interactive mode. Use "default" or "dontAsk".');
+    console.error('[trirlc] -p mode: permission mode "bypass" is not allowed in non-interactive mode. Use "default" or "dontAsk".');
     process.exit(1);
   }
 
@@ -167,7 +167,7 @@ export function parseArgs(args: string[]): { command: string; port: number; serv
 }
 
 // ── Process identity (REQ-018) ──
-// A "running trilc" is a PID that is alive AND answers healthz on the port.
+// A "running trirlc" is a PID that is alive AND answers healthz on the port.
 // A bare alive PID could be an unrelated process that reused the PID slot.
 async function isPidTrilc(pid: number, port: number): Promise<boolean> {
   if (!isProcessAlive(pid)) return false;
@@ -209,7 +209,7 @@ async function cmdStart(port: number, permissionMode?: string, allowRules?: stri
   // REQ-018 identity check: PID alive AND healthz ok.
   const existingPid = await readPid(port);
   if (existingPid !== null && await isPidTrilc(existingPid, port)) {
-    console.log(`[trilc] daemon already running (pid=${existingPid})`);
+    console.log(`[trirlc] daemon already running (pid=${existingPid})`);
     return;
   }
 
@@ -218,16 +218,16 @@ async function cmdStart(port: number, permissionMode?: string, allowRules?: stri
   if (await isPortInUse(port)) {
     const health = await healthCheck(port);
     if (health.ok) {
-      console.log(`[trilc] daemon already running on port ${port}.`);
+      console.log(`[trirlc] daemon already running on port ${port}.`);
       return;
     }
     // Occupied but unhealthy — identify the owner instead of guessing.
     const owner = await findProcessByPort(port);
     if (owner) {
-      console.error(`[trilc] port ${port} occupied by pid ${owner.pid} — not a healthy trilc daemon.`);
-      console.error('[trilc] stop that process (or run trilc stop) before starting.');
+      console.error(`[trirlc] port ${port} occupied by pid ${owner.pid} — not a healthy trirlc daemon.`);
+      console.error('[trirlc] stop that process (or run trirlc stop) before starting.');
     } else {
-      console.error(`[trilc] port ${port} already in use by another process.`);
+      console.error(`[trirlc] port ${port} already in use by another process.`);
     }
     process.exit(1);
   }
@@ -237,7 +237,7 @@ async function cmdStart(port: number, permissionMode?: string, allowRules?: stri
 
   // ①诊断修复（日志两层第一层）：daemon 子进程输出落盘
   // <dataDir>/daemon/daemon.log（此前 stdio:'ignore' 全丢——崩溃无可诊断）
-  const daemonDataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trilc`;
+  const daemonDataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trirlc`;
   const daemonLogDir = join(daemonDataDir, 'daemon');
   mkdirSync(daemonLogDir, { recursive: true });
   const daemonLogPath = join(daemonLogDir, 'daemon.log');
@@ -265,7 +265,7 @@ async function cmdStart(port: number, permissionMode?: string, allowRules?: stri
   child.unref();
 
   if (!child.pid) {
-    console.error('[trilc] failed to spawn daemon');
+    console.error('[trirlc] failed to spawn daemon');
     process.exit(1);
   }
 
@@ -296,15 +296,15 @@ async function cmdStart(port: number, permissionMode?: string, allowRules?: stri
     const reason = spawnDied
       ? `daemon process exited during startup (pid=${child.pid})`
       : `daemon not healthy within 30s (pid=${child.pid}): ${lastHealthDetail || 'no detail'}`;
-    console.error(`[trilc] daemon failed to start — ${reason}`);
-    console.error(`[trilc] daemon log: ${daemonLogPath}`);
+    console.error(`[trirlc] daemon failed to start — ${reason}`);
+    console.error(`[trirlc] daemon log: ${daemonLogPath}`);
     process.exit(1);
   }
 
   if (!registered) {
-    console.warn('[trilc] daemon healthy but PID file not registered (check ~/.trimetaverse permissions)');
+    console.warn('[trirlc] daemon healthy but PID file not registered (check ~/.trimetaverse permissions)');
   }
-  console.log(`[trilc] daemon started (pid=${child.pid} port=${port})`);
+  console.log(`[trirlc] daemon started (pid=${child.pid} port=${port})`);
 }
 
 async function cmdStop(port: number = DEFAULT_PORT): Promise<void> {
@@ -318,7 +318,7 @@ async function cmdStop(port: number = DEFAULT_PORT): Promise<void> {
     const consistency = await verifyPortPidConsistency(port, pid);
     if (!consistency.ok) {
       console.error(
-        `[trilc] refusing to stop: PID file records pid=${pid} but port ${port} ` +
+        `[trirlc] refusing to stop: PID file records pid=${pid} but port ${port} ` +
         `is currently owned by pid=${consistency.actualPid ?? 'none'} — ` +
         'stale or cross-daemon pidfile. Remove the stale file manually if this is expected.',
       );
@@ -330,34 +330,34 @@ async function cmdStop(port: number = DEFAULT_PORT): Promise<void> {
       if (shutdownOk) {
         const exited = await waitProcessExit(pid);
         if (exited) {
-          console.log(`[trilc] daemon stopped gracefully (pid=${pid})`);
+          console.log(`[trirlc] daemon stopped gracefully (pid=${pid})`);
           await removePidFile();
           return;
         }
         // Shutdown endpoint accepted but the process is still alive — escalate.
-        console.warn(`[trilc] graceful shutdown accepted but pid ${pid} still alive, sending SIGTERM...`);
+        console.warn(`[trirlc] graceful shutdown accepted but pid ${pid} still alive, sending SIGTERM...`);
       } else {
-        console.log(`[trilc] shutdown endpoint unavailable, sending SIGTERM (pid=${pid})...`);
+        console.log(`[trirlc] shutdown endpoint unavailable, sending SIGTERM (pid=${pid})...`);
       }
 
       // Fallback: SIGTERM (Linux) / TerminateProcess (Windows)
       try {
         process.kill(pid, 'SIGTERM');
       } catch (err) {
-        console.error(`[trilc] failed to signal daemon (pid=${pid}):`, (err as Error).message);
+        console.error(`[trirlc] failed to signal daemon (pid=${pid}):`, (err as Error).message);
       }
       const exited = await waitProcessExit(pid);
       if (exited) {
-        console.log(`[trilc] daemon stopped via signal (pid=${pid})`);
+        console.log(`[trirlc] daemon stopped via signal (pid=${pid})`);
       } else {
         try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
         const forceExited = await waitProcessExit(pid, 3000);
         if (forceExited) {
-          console.log(`[trilc] daemon force-killed (pid=${pid})`);
+          console.log(`[trirlc] daemon force-killed (pid=${pid})`);
         } else {
           // fail-loud（LG-064 §八裁决②）：SIGKILL 后仍存活（提权/异属主进程，
           // EPERM kill 不掉）——禁报成功，exit 1 走人工路径。
-          console.error(`[trilc] FAILED to stop daemon (pid=${pid}): still alive after SIGKILL — manual intervention required (elevated/foreign-owner process).`);
+          console.error(`[trirlc] FAILED to stop daemon (pid=${pid}): still alive after SIGKILL — manual intervention required (elevated/foreign-owner process).`);
           process.exitCode = 1;
           return;
         }
@@ -367,52 +367,52 @@ async function cmdStop(port: number = DEFAULT_PORT): Promise<void> {
     }
 
     // Stale PID file — clean it and fall through to the port-based check.
-    console.log(`[trilc] daemon not running (stale pid=${pid})`);
+    console.log(`[trirlc] daemon not running (stale pid=${pid})`);
     await removePidFile();
   }
 
   // ── Case B: no PID file — locate the daemon by port (REQ-018 fallback) ──
   const owner = await findProcessByPort(port);
   if (!owner) {
-    console.log('[trilc] no daemon running');
+    console.log('[trirlc] no daemon running');
     return;
   }
 
   const health = await healthCheck(port);
   if (!health.ok) {
-    console.log(`[trilc] port ${port} occupied by pid ${owner.pid} — not a healthy trilc daemon; not killing it.`);
+    console.log(`[trirlc] port ${port} occupied by pid ${owner.pid} — not a healthy trirlc daemon; not killing it.`);
     return;
   }
 
-  // Healthy trilc with no PID record (foreground run / foreign path): stop it.
+  // Healthy trirlc with no PID record (foreground run / foreign path): stop it.
   const shutdownOk = await gracefulShutdown(port);
   if (shutdownOk) {
     const exited = await waitProcessExit(owner.pid);
     if (exited) {
-      console.log(`[trilc] daemon stopped via port lookup (pid=${owner.pid})`);
+      console.log(`[trirlc] daemon stopped via port lookup (pid=${owner.pid})`);
       return;
     }
-    console.warn(`[trilc] graceful shutdown accepted but pid ${owner.pid} still alive, sending SIGTERM...`);
+    console.warn(`[trirlc] graceful shutdown accepted but pid ${owner.pid} still alive, sending SIGTERM...`);
   } else {
-    console.log(`[trilc] shutdown endpoint unavailable, sending SIGTERM (pid=${owner.pid})...`);
+    console.log(`[trirlc] shutdown endpoint unavailable, sending SIGTERM (pid=${owner.pid})...`);
   }
 
   try {
     process.kill(owner.pid, 'SIGTERM');
   } catch (err) {
-    console.error(`[trilc] failed to signal pid ${owner.pid}:`, (err as Error).message);
+    console.error(`[trirlc] failed to signal pid ${owner.pid}:`, (err as Error).message);
   }
   const exited = await waitProcessExit(owner.pid);
   if (exited) {
-    console.log(`[trilc] daemon stopped via signal (pid=${owner.pid})`);
+    console.log(`[trirlc] daemon stopped via signal (pid=${owner.pid})`);
   } else {
     try { process.kill(owner.pid, 'SIGKILL'); } catch { /* already gone */ }
     const forceExited = await waitProcessExit(owner.pid, 3000);
     if (forceExited) {
-      console.log(`[trilc] daemon force-killed (pid=${owner.pid})`);
+      console.log(`[trirlc] daemon force-killed (pid=${owner.pid})`);
     } else {
       // fail-loud（LG-064 §八裁决②）：同 Case A——SIGKILL 后仍存活禁报成功。
-      console.error(`[trilc] FAILED to stop daemon (pid=${owner.pid}): still alive after SIGKILL — manual intervention required (elevated/foreign-owner process).`);
+      console.error(`[trirlc] FAILED to stop daemon (pid=${owner.pid}): still alive after SIGKILL — manual intervention required (elevated/foreign-owner process).`);
       process.exitCode = 1;
     }
   }
@@ -443,12 +443,12 @@ async function gracefulShutdown(port: number): Promise<boolean> {
 }
 
 async function cmdRestart(port: number): Promise<void> {
-  console.log('[trilc] restarting daemon...');
+  console.log('[trirlc] restarting daemon...');
   await cmdStop(port);
   // brief pause to allow port release
   await new Promise((r) => setTimeout(r, 1000));
   await cmdStart(port);
-  console.log('[trilc] daemon restarted');
+  console.log('[trirlc] daemon restarted');
 }
 
 async function cmdStatus(port: number): Promise<void> {
@@ -479,7 +479,7 @@ async function cmdRun(port: number, permissionMode?: string, allowRules?: string
   // Port-in-use guard: if another daemon (nssm service / tricade / previous cmdStart)
   // is already listening, exit cleanly instead of conflicting.
   if (await isPortInUse(port)) {
-    console.log(`[trilc] port ${port} already in use — daemon is already running.`);
+    console.log(`[trirlc] port ${port} already in use — daemon is already running.`);
     return;
   }
 
@@ -524,13 +524,13 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   const health = await healthCheck(port);
 
   if (!health.ok) {
-    console.log('[trilc] daemon not running, auto-starting...');
+    console.log('[trirlc] daemon not running, auto-starting...');
     // Kill any stale daemon occupying the port but not responding.
     // REQ-018: confirm the process actually exited (poll) before removing
     // the PID file; escalate to SIGKILL only after the wait timeout.
     const existingPid = await readPid(port);
     if (existingPid !== null && isProcessAlive(existingPid)) {
-      console.log(`[trilc] stale daemon detected (pid=${existingPid}), killing...`);
+      console.log(`[trirlc] stale daemon detected (pid=${existingPid}), killing...`);
       try { process.kill(existingPid, 'SIGTERM'); } catch {}
       const exited = await waitProcessExit(existingPid, 5000);
       if (!exited) {
@@ -552,7 +552,7 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   while (Date.now() - startTime < maxWaitMs) {
     const check = await healthCheck(port);
     if (check.ok) {
-      console.log('[trilc] daemon ready, starting TUI...');
+      console.log('[trirlc] daemon ready, starting TUI...');
       break;
     }
     await new Promise((r) => setTimeout(r, pollIntervalMs));
@@ -561,7 +561,7 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   // Step 4: final healthz check
   const finalCheck = await healthCheck(port);
   if (!finalCheck.ok) {
-    console.error(`[trilc] daemon failed to start within ${maxWaitMs / 1000}s`);
+    console.error(`[trirlc] daemon failed to start within ${maxWaitMs / 1000}s`);
     process.exit(1);
   }
 
@@ -597,7 +597,7 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
           .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
           .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content! }));
         resumeOpts = { sessionId: resume, messages: msgs };
-        console.log(`[trilc] resumed session ${resume} with ${msgs.length} messages`);
+        console.log(`[trirlc] resumed session ${resume} with ${msgs.length} messages`);
         seeded = true;
       }
     } catch { /* fall through to JSONL lookup */ }
@@ -606,8 +606,8 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
         const { SessionHistoryStore } = await import('@tricompany/agent-core');
         const { join } = await import('node:path');
         // 数据根以写方面为准：daemon 生态 TRILC_DATA_DIR=%LOCALAPPDATA%\trirlc
-        // （有 r·headless 45 档所在）；readEnv 默认 trilc（无 r）是另一目录——
-        // 2026-12-12 实锚：resume 桥误读 trilc 致全 miss（trilc/trirlc 两目录并存）。
+        // （有 r·headless 45 档所在）；readEnv 默认 trirlc（无 r）是另一目录——
+        // 2026-12-12 实锚：resume 桥误读 trirlc 致全 miss（trirlc/trirlc 两目录并存）。
         const dataRoot = process.env.TRILC_DATA_DIR
           ?? join(process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp', 'trirlc');
         const store = new SessionHistoryStore(join(dataRoot, 'projects'), 'trirlc-0.9.1');
@@ -619,16 +619,16 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
             .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
           if (msgs.length > 0) {
             resumeOpts = { sessionId: hit.sessionId, messages: msgs };
-            console.log(`[trilc] resumed headless transcript ${hit.sessionId} with ${msgs.length} messages`);
+            console.log(`[trirlc] resumed headless transcript ${hit.sessionId} with ${msgs.length} messages`);
             seeded = true;
           }
         }
       } catch (err) {
-        console.error(`[trilc] headless transcript lookup failed:`, (err as Error).message);
+        console.error(`[trirlc] headless transcript lookup failed:`, (err as Error).message);
       }
     }
     if (!seeded) {
-      console.error(`[trilc] session ${resume} not found or has no messages`);
+      console.error(`[trirlc] session ${resume} not found or has no messages`);
       process.exit(1);
     }
   }
@@ -642,22 +642,22 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   if (!agent) {
     try {
       const { runInitCliFlow } = await import('./company/init-cli-flow.js');
-      console.log('[trilc:init] 提示：任意阶段想重来，退出后运行 trirlc chat reset（或 trirlc chat reset --include-project 同时清项目关联）');
+      console.log('[trirlc:init] 提示：任意阶段想重来，退出后运行 trirlc chat reset（或 trirlc chat reset --include-project 同时清项目关联）');
       const flow = await runInitCliFlow(port);
       // 2026-08-16 CEO UX：链在 selfcheck 未触发即跳过 → 留在 shell（不进 TUI 聊天）
       if (flow.outcome === 'skipped' && String(flow.detail || '').includes('selfcheck not triggered')) {
-        console.log('[trilc:init] 未触发自检 — 退出（回到终端；trirlc chat 随时再进）。');
+        console.log('[trirlc:init] 未触发自检 — 退出（回到终端；trirlc chat 随时再进）。');
         return;
       }
       if (flow.outcome === 'assembled') {
-        console.log('\n[trilc] 公司开张完成 ✓ — 自动衔接项目初始化…');
+        console.log('\n[trirlc] 公司开张完成 ✓ — 自动衔接项目初始化…');
         // v2.1 衔接（2026-08-16）：开张后链态已 project-link——直接串联项目流程（免重启 chat）
         const { runInitCliFlow: continueFlow } = await import('./company/init-cli-flow.js');
         const next = await continueFlow(port);
-        console.log(`[trilc] 项目流程结束（outcome=${next.outcome}）— 五维同步/确认请重新运行 trirlc chat 继续。`);
+        console.log(`[trirlc] 项目流程结束（outcome=${next.outcome}）— 五维同步/确认请重新运行 trirlc chat 继续。`);
       }
     } catch (err) {
-      console.warn('[trilc] init cli flow failed, falling back to chat:', (err as Error).message);
+      console.warn('[trirlc] init cli flow failed, falling back to chat:', (err as Error).message);
     }
   }
 
@@ -675,7 +675,7 @@ async function startChatTui(
   resumeOpts: { sessionId?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }>; systemPrompt?: string } | undefined,
   acp: boolean,
 ): Promise<void> {
-  if (agent) console.log(`[trilc] agent: ${agent}`);
+  if (agent) console.log(`[trirlc] agent: ${agent}`);
   try {
     const { startTUI } = await import('@trimetaverse/tricode/r-ink-tui/render.js');
     // REQ-021: pass notifications as initial assistant messages (clean terminal,
@@ -691,9 +691,9 @@ async function startChatTui(
     await root.waitUntilExit();
       // 2026-08-16 CEO UX：/exit 花屏——退出时 ANSI 清屏 + 光标复位（Ink 残留边框清理）
       process.stdout.write('[2J[H[0J');
-    console.log('[trilc] TUI closed.');
+    console.log('[trirlc] TUI closed.');
   } catch (err) {
-    console.error('[trilc] TUI error:', (err as Error).message);
+    console.error('[trirlc] TUI error:', (err as Error).message);
   }
   process.exit(0);
 }
@@ -763,12 +763,12 @@ async function checkRegRunExists(): Promise<boolean> {
 //   install scripts do not break — they transparently map to RegRun now.
 
 async function cmdInstallService(_name: string, _displayName: string): Promise<void> {
-  console.log('[trilc] install-service → install-regrun (nssm/SYSTEM service deprecated).');
+  console.log('[trirlc] install-service → install-regrun (nssm/SYSTEM service deprecated).');
   await cmdInstallRegRun();
 }
 
 async function cmdUninstallService(_name: string): Promise<void> {
-  console.log('[trilc] uninstall-service → uninstall-regrun.');
+  console.log('[trirlc] uninstall-service → uninstall-regrun.');
   await cmdUninstallRegRun();
 }
 
@@ -783,12 +783,12 @@ async function cmdInstallRegRun(): Promise<void> {
   // Check mutual exclusion: if Service already registered
   if (await checkServiceExists(DEFAULT_SERVICE_NAME)) {
     console.error('ERROR: TriLC already registered as Windows Service.');
-    console.error('Run trilc uninstall-service first, then retry install-regrun.');
+    console.error('Run trirlc uninstall-service first, then retry install-regrun.');
     process.exit(1);
   }
 
   if (await checkRegRunExists()) {
-    console.log('[trilc] TriLC already registered in Registry Run.');
+    console.log('[trirlc] TriLC already registered in Registry Run.');
     return;
   }
 
@@ -814,7 +814,7 @@ async function cmdUninstallRegRun(): Promise<void> {
 
   const exists = await checkRegRunExists();
   if (!exists) {
-    console.log('[trilc] TriLC not found in Registry Run.');
+    console.log('[trirlc] TriLC not found in Registry Run.');
     return;
   }
 
@@ -836,7 +836,7 @@ async function cmdUninstallRegRun(): Promise<void> {
 async function cmdListSessions(port: number): Promise<void> {
   const health = await healthCheck(port);
   if (!health.ok) {
-    console.log('[trilc] daemon not running. Start with: trilc start');
+    console.log('[trirlc] daemon not running. Start with: trirlc start');
     return;
   }
   try {
@@ -857,7 +857,7 @@ async function cmdListSessions(port: number): Promise<void> {
       console.log('No sessions available.');
     }
   } catch (err) {
-    console.error('[trilc] failed to list sessions:', (err as Error).message);
+    console.error('[trirlc] failed to list sessions:', (err as Error).message);
   }
 }
 
@@ -870,7 +870,7 @@ function resolveDaemonConfig(port: number): TriRLCDaemonServiceConfig {
     entryScript,
     programArgs: ['start', '--port', String(port)],
     cwd: process.cwd(),
-    dataDir: process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trilc`,
+    dataDir: process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trirlc`,
     port,
   };
 }
@@ -964,13 +964,13 @@ async function cmdConfig(subcommand: string, port: number): Promise<void> {
         break;
       }
       default:
-        console.error(`ERROR: unknown config subcommand '${subcommand}'. Usage: trilc config <pull|show|verify|cache show|cache clear>`);
+        console.error(`ERROR: unknown config subcommand '${subcommand}'. Usage: trirlc config <pull|show|verify|cache show|cache clear>`);
         process.exitCode = 1;
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/fetch failed|ECONNREFUSED/i.test(msg)) {
-      console.error(`ERROR: daemon 无响应（127.0.0.1:${port}）——先 \`trilc start\` 再试`);
+      console.error(`ERROR: daemon 无响应（127.0.0.1:${port}）——先 \`trirlc start\` 再试`);
     } else {
       console.error(`ERROR: ${msg}`);
     }
@@ -1086,7 +1086,7 @@ async function cmdCron(subcommand: string, args: string[], port: number): Promis
 
     case 'update': {
       const jobId = args[0];
-      if (!jobId) { console.error('ERROR: job ID required. Usage: trilc cron update <id> [--enable|--disable] [--prompt ...] [--schedule ...]'); process.exit(1); }
+      if (!jobId) { console.error('ERROR: job ID required. Usage: trirlc cron update <id> [--enable|--disable] [--prompt ...] [--schedule ...]'); process.exit(1); }
       const patch: Record<string, unknown> = {};
       for (let i = 1; i < args.length; i++) {
         if (args[i] === '--enable') { patch.enabled = true; }
@@ -1105,7 +1105,7 @@ async function cmdCron(subcommand: string, args: string[], port: number): Promis
 
     case 'remove': {
       const jobId = args[0];
-      if (!jobId) { console.error('ERROR: job ID required. Usage: trilc cron remove <id>'); process.exit(1); }
+      if (!jobId) { console.error('ERROR: job ID required. Usage: trirlc cron remove <id>'); process.exit(1); }
       await cronRequest(port, 'DELETE', `/internal/v1/cron/jobs/${encodeURIComponent(jobId)}`);
       console.log(`[OK] job removed: ${jobId}`);
       break;
@@ -1113,7 +1113,7 @@ async function cmdCron(subcommand: string, args: string[], port: number): Promis
 
     case 'run': {
       const jobId = args[0];
-      if (!jobId) { console.error('ERROR: job ID required. Usage: trilc cron run <id> [--force]'); process.exit(1); }
+      if (!jobId) { console.error('ERROR: job ID required. Usage: trirlc cron run <id> [--force]'); process.exit(1); }
       const force = args.includes('--force');
       const result = await cronRequest(port, 'POST', `/internal/v1/cron/jobs/${encodeURIComponent(jobId)}/run`, { force });
       console.log(JSON.stringify(result, null, 2));
@@ -1144,7 +1144,7 @@ async function cmdCron(subcommand: string, args: string[], port: number): Promis
       const result = await cronRequest(port, 'GET', '/internal/v1/cron/status');
       const data = result as { ok: boolean; status: { running: boolean; degraded: boolean; consecutiveFailures: number; jobCount: number } };
       if (!data.ok) {
-        console.error('[trilc] cron status: failed to retrieve status');
+        console.error('[trirlc] cron status: failed to retrieve status');
         process.exit(1);
       }
       const s = data.status;
@@ -1157,8 +1157,8 @@ async function cmdCron(subcommand: string, args: string[], port: number): Promis
     }
 
     default:
-      console.error(`[trilc] cron: unknown subcommand: ${subcommand}`);
-      console.error('Usage: trilc cron <add|list|update|remove|run|log|status>');
+      console.error(`[trirlc] cron: unknown subcommand: ${subcommand}`);
+      console.error('Usage: trirlc cron <add|list|update|remove|run|log|status>');
       process.exit(1);
   }
 }
@@ -1180,13 +1180,13 @@ async function cmdDaemon(subcommand: string, port: number): Promise<void> {
 
   switch (subcommand) {
     case 'install': {
-      console.log('[trilc] daemon: installing...');
+      console.log('[trirlc] daemon: installing...');
       await service.install(config);
       console.log('[OK] daemon installed.');
       break;
     }
     case 'uninstall': {
-      console.log('[trilc] daemon: uninstalling...');
+      console.log('[trirlc] daemon: uninstalling...');
       await service.uninstall(config);
       console.log('[OK] daemon uninstalled.');
       break;
@@ -1202,8 +1202,8 @@ async function cmdDaemon(subcommand: string, port: number): Promise<void> {
       break;
     }
     default:
-      console.error(`[trilc] daemon: unknown subcommand: ${subcommand}`);
-      console.error('Usage: trilc daemon <install|uninstall|stage|status>');
+      console.error(`[trirlc] daemon: unknown subcommand: ${subcommand}`);
+      console.error('Usage: trirlc daemon <install|uninstall|stage|status>');
       process.exit(1);
   }
 }
@@ -1215,10 +1215,10 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
 
   switch (subcommand) {
     case 'add': {
-      // trilc mcp add <name> <command> [args...] [--type stdio|sse] [--url <url>] [--env KEY=VALUE] [--project]
+      // trirlc mcp add <name> <command> [args...] [--type stdio|sse] [--url <url>] [--env KEY=VALUE] [--project]
       const serverName = args[0];
       if (!serverName) {
-        console.error('Usage: trilc mcp add <name> <command> [args...] [--type stdio|sse] [--url <url>] [--env KEY=VALUE] [--project]');
+        console.error('Usage: trirlc mcp add <name> <command> [args...] [--type stdio|sse] [--url <url>] [--env KEY=VALUE] [--project]');
         process.exit(1);
       }
 
@@ -1263,13 +1263,13 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
       if (type === 'sse') {
         // SSE servers require --url, not command
         if (!url) {
-          console.error('[trilc] SSE MCP server requires --url');
+          console.error('[trirlc] SSE MCP server requires --url');
           process.exit(1);
         }
       } else {
         // stdio requires a command
         if (!command) {
-          console.error('[trilc] stdio MCP server requires a command');
+          console.error('[trirlc] stdio MCP server requires a command');
           process.exit(1);
         }
       }
@@ -1279,7 +1279,7 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
       // Validate type
       const validType = type === 'sse' || type === 'streamableHttp' ? type : 'stdio';
       if (type !== 'stdio' && type !== 'sse' && type !== 'streamableHttp') {
-        console.warn(`[trilc] unknown MCP type "${type}", defaulting to "stdio"`);
+        console.warn(`[trirlc] unknown MCP type "${type}", defaulting to "stdio"`);
       }
 
       addMCPServerConfig({
@@ -1291,7 +1291,7 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
         url,
       }, cwd, project);
 
-      const targetFile = project ? '.claude/mcp.json' : '.trilc/mcp.json';
+      const targetFile = project ? '.claude/mcp.json' : '.trirlc/mcp.json';
       console.log(`[OK] MCP server "${serverName}" added to ${targetFile}`);
       break;
     }
@@ -1299,7 +1299,7 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
     case 'remove': {
       const serverName = args[0];
       if (!serverName) {
-        console.error('Usage: trilc mcp remove <name>');
+        console.error('Usage: trirlc mcp remove <name>');
         process.exit(1);
       }
 
@@ -1308,7 +1308,7 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
       if (removed) {
         console.log(`[OK] MCP server "${serverName}" removed`);
       } else {
-        console.error(`[trilc] MCP server "${serverName}" not found in .trilc/mcp.json or .claude/mcp.json`);
+        console.error(`[trirlc] MCP server "${serverName}" not found in .trirlc/mcp.json or .claude/mcp.json`);
         process.exit(1);
       }
       break;
@@ -1327,7 +1327,7 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
 
       if (servers.length === 0) {
         console.log('No MCP servers configured.');
-        console.log('Add one: trilc mcp add <name> <command>');
+        console.log('Add one: trirlc mcp add <name> <command>');
         break;
       }
 
@@ -1357,7 +1357,7 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
     case 'status': {
       const serverName = args[0];
       if (!serverName) {
-        console.error('Usage: trilc mcp status <name>');
+        console.error('Usage: trirlc mcp status <name>');
         process.exit(1);
       }
 
@@ -1366,7 +1366,7 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
       const server = servers.find(s => s.name === serverName);
 
       if (!server) {
-        console.error(`[trilc] MCP server "${serverName}" not configured`);
+        console.error(`[trirlc] MCP server "${serverName}" not configured`);
         process.exit(1);
       }
 
@@ -1400,8 +1400,8 @@ async function cmdMcp(subcommand: string, args: string[], port: number): Promise
     }
 
     default:
-      console.error(`[trilc] mcp: unknown subcommand: ${subcommand}`);
-      console.error('Usage: trilc mcp <add|remove|list|status>');
+      console.error(`[trirlc] mcp: unknown subcommand: ${subcommand}`);
+      console.error('Usage: trirlc mcp <add|remove|list|status>');
       process.exit(1);
   }
 }
@@ -1461,8 +1461,8 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
 
 (async () => {
   // 正名过渡期（范围④）：旧名调用→单行弃用引导（stderr，不阻塞），随后照常执行。
-  if (legacyBinInvocation('trilc')) {
-    console.error('[trilc] 提示：命令已正名为 trirlc（trilc=过渡期别名，M3 版本移除）；本次照常执行。');
+  if (legacyBinInvocation('trirlc')) {
+    console.error('[trirlc] 提示：命令已正名为 trirlc（trirlc=过渡期别名，M3 版本移除）；本次照常执行。');
   }
   switch (command) {
     case 'model':
@@ -1497,10 +1497,10 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
       const sub = process.argv[3];
       if (sub === 'reset') {
         const { CompanyInitState } = await import('./company/init-state.js');
-        const dataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trilc`;
+        const dataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trirlc`;
         const init = new CompanyInitState(dataDir);
         await init.reset();
-        console.log('[trilc] company state reset — re-onboarding will start');
+        console.log('[trirlc] company state reset — re-onboarding will start');
 
         // Clean onboarding-assembled skeleton in the workspace — PRECISE boundary.
         // Only company-skeleton artifacts are removed; project assets (docs/product,
@@ -1513,7 +1513,7 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
         // Safety: never operate on system dirs or Program Files.
         const sysGuard = /^[A-Za-z]:[\\/]windows(?:[\\/]|$)|^[A-Za-z]:[\\/]program files(?:[\\/]|$)/i;
         if (sysGuard.test(target) || target === 'C:\\Windows\\System32' || target.endsWith('\\System32')) {
-          console.error(`[trilc] REFUSED: refusing to reset workspace ${target} (system directory)`);
+          console.error(`[trirlc] REFUSED: refusing to reset workspace ${target} (system directory)`);
           process.exit(1);
         }
 
@@ -1527,7 +1527,7 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
           const p = join(target, rel);
           try {
             await rm(p, { recursive: true, force: true });
-            console.log(`[trilc] skeleton cleaned: ${p}`);
+            console.log(`[trirlc] skeleton cleaned: ${p}`);
           } catch { /* best-effort */ }
         }
 
@@ -1540,13 +1540,13 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
             const entries = await readdir(p);
             if (entries.length === 0) {
               await rm(p, { recursive: true, force: true });
-              console.log(`[trilc] pruned empty dir: ${p}`);
+              console.log(`[trirlc] pruned empty dir: ${p}`);
             }
           } catch { /* dir may not exist */ }
         }
-        console.log(`[trilc] company skeleton reset — .git preserved for audit/rollback`);
+        console.log(`[trirlc] company skeleton reset — .git preserved for audit/rollback`);
       } else {
-        console.error('Usage: trilc company reset');
+        console.error('Usage: trirlc company reset');
         process.exit(1);
       }
       break;
@@ -1564,15 +1564,15 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
             console.log(`     Tokens removed: ~${json.tokensRemoved}`);
             console.log(`     Summary length: ${json.summary?.length ?? 0} chars`);
           } else {
-            console.error(`[trilc] compact failed: ${json.message ?? json.error ?? 'unknown'}`);
+            console.error(`[trirlc] compact failed: ${json.message ?? json.error ?? 'unknown'}`);
             process.exit(1);
           }
         } catch (err) {
-          console.error(`[trilc] compact failed: ${(err as Error).message}`);
+          console.error(`[trirlc] compact failed: ${(err as Error).message}`);
           process.exit(1);
         }
       } else {
-        console.error('Usage: trilc session compact <id>');
+        console.error('Usage: trirlc session compact <id>');
         process.exit(1);
       }
       break;
@@ -1611,14 +1611,14 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
     }
     case 'watchdog': {
       const { resolveWatchdogConfig, createWatchdog } = await import('./daemon/watchdog.js');
-      const dataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trilc`;
+      const dataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trirlc`;
       const wdConfig = resolveWatchdogConfig(port, dataDir);
       const watchdog = createWatchdog(wdConfig);
 
-      console.log(`[trilc] watchdog starting (port=${wdConfig.port}, dataDir=${wdConfig.dataDir})`);
-      console.log(`[trilc] watchdog will restart the daemon up to 5 times per 10-minute window`);
-      console.log(`[trilc] backoff: 1s→2s→4s→8s→16s→32s cap, reset after 60s stable uptime`);
-      console.log(`[trilc] child entry: ${wdConfig.entryScript}`);
+      console.log(`[trirlc] watchdog starting (port=${wdConfig.port}, dataDir=${wdConfig.dataDir})`);
+      console.log(`[trirlc] watchdog will restart the daemon up to 5 times per 10-minute window`);
+      console.log(`[trirlc] backoff: 1s→2s→4s→8s→16s→32s cap, reset after 60s stable uptime`);
+      console.log(`[trirlc] child entry: ${wdConfig.entryScript}`);
 
       // Handle parent process signals
       const cleanup = () => {
@@ -1630,7 +1630,7 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
 
       const started = watchdog.start();
       if (!started) {
-        console.error('[trilc] watchdog failed to start child process');
+        console.error('[trirlc] watchdog failed to start child process');
         process.exit(1);
       }
 
@@ -1644,11 +1644,11 @@ const { command, port, serviceName, displayName, agent, resume, listSessions, pe
       printHelp();
       break;
     default:
-      console.error(`[trilc] unknown command: ${command}`);
+      console.error(`[trirlc] unknown command: ${command}`);
       printHelp();
       process.exit(1);
   }
 })().catch((err) => {
-  console.error('[trilc] CLI error:', err);
+  console.error('[trirlc] CLI error:', err);
   process.exit(1);
 });

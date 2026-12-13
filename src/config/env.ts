@@ -51,13 +51,13 @@ import { fileURLToPath } from 'node:url';
  * （工作区根/TriRLC 根/cwd）全部落空 → schtasks 实例 keys fetch 401。
  * 新增：
  *   1. TRILC_ENV_FILE 显式注入（部署层指路——cmd/任务里只放路径，不放密钥）
- *   2. dataDir 相邻 .env（TRILC_DATA_DIR ?? %LOCALAPPDATA%/trilc）——安装态可达
+ *   2. dataDir 相邻 .env（TRILC_DATA_DIR ?? %LOCALAPPDATA%/trirlc）——安装态可达
  */
 export function buildEnvFileCandidates(scriptDir: string, cwd: string): string[] {
   const explicit = process.env.TRILC_ENV_FILE;
   const dataDirEnv = process.env.TRILC_DATA_DIR
     ? resolve(process.env.TRILC_DATA_DIR, '.env')
-    : (process.env.LOCALAPPDATA ? resolve(process.env.LOCALAPPDATA, 'trilc', '.env') : undefined);
+    : (process.env.LOCALAPPDATA ? resolve(process.env.LOCALAPPDATA, 'trirlc', '.env') : undefined);
   const candidates: Array<string | undefined> = [
     explicit ? resolve(explicit) : undefined,
     resolve(scriptDir, '..', '..', '..', '.env'), // 工作区根 D:/Code/ai/.env（源码态）
@@ -106,8 +106,8 @@ function resolveFromWorkspace(): string {
   // Using process.cwd() is unreliable: daemon started via RegRun has cwd=C:\Windows\System32.
   const scriptDir = dirname(fileURLToPath(import.meta.url));
 
-  // MSI deployment: contracts/ sits at tools/trilc/contracts/
-  // dist/config/env.js → ../../contracts → tools/trilc/contracts/
+  // MSI deployment: contracts/ sits at tools/trirlc/contracts/
+  // dist/config/env.js → ../../contracts → tools/trirlc/contracts/
   const msiContracts = resolve(scriptDir, '..', '..', 'contracts');
   if (existsSync(msiContracts)) return msiContracts;
 
@@ -156,11 +156,11 @@ function resolveVersion(): string {
 
 export function readEnv(): TriRLCEnv {
   const nodeId = process.env.TRILC_NODE_ID ?? `${hostname()}-${process.pid}`;
-  const dataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trilc`;
+  const dataDir = process.env.TRILC_DATA_DIR ?? `${process.env.LOCALAPPDATA ?? process.env.HOME ?? '/tmp'}/trirlc`;
   const projectRoot = process.env.TRILC_PROJECT_ROOT ?? process.cwd();
   const debugMode = process.env.TRILC_DEBUG === '1';
   if (debugMode) {
-    console.log('[trilc] debug mode: enabled (TRILC_DEBUG=1)');
+    console.log('[trirlc] debug mode: enabled (TRILC_DEBUG=1)');
   }
   return {
     nodeId,

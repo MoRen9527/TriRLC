@@ -342,7 +342,7 @@ export function beginSelfcheck(deps: SelfcheckDeps): { conflict: boolean; runId:
   const runId = `sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   _activeRunId = runId;
   void executeSelfcheck(runId, deps).catch((err) => {
-    console.error('[trilc:init] selfcheck run failed:', errMsg(err));
+    console.error('[trirlc:init] selfcheck run failed:', errMsg(err));
   });
   return { conflict: false, runId };
 }

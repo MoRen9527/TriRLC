@@ -8,7 +8,7 @@
 import { Cron } from "croner";
 import type { CronSchedule } from "./types.js";
 
-const LOG_PREFIX = "[trilc:cron]";
+const LOG_PREFIX = "[trirlc:cron]";
 
 /**
  * Parse a CronSchedule into a runnable schedule descriptor.

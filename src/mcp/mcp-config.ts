@@ -1,6 +1,6 @@
 // ── MCP Configuration Loader (P6) ──
 // Reads MCP server definitions from .claude/mcp.json (CC-compatible format)
-// and project-local .trilc/mcp.json (TriRLC-specific).
+// and project-local .trirlc/mcp.json (TriRLC-specific).
 //
 // CC format (.claude/mcp.json):
 // {
@@ -76,11 +76,11 @@ export function loadMCPServerConfigs(cwd?: string): MCPServerConfig[] {
   const projectPath = cwd ? join(cwd, '.claude', 'mcp.json') : null;
   const projectConfig = projectPath ? parseConfigFile(projectPath) : null;
 
-  // 3. TriRLC-specific: {cwd}/.trilc/mcp.json (highest priority)
-  const trilcPath = cwd ? join(cwd, '.trilc', 'mcp.json') : null;
+  // 3. TriRLC-specific: {cwd}/.trirlc/mcp.json (highest priority)
+  const trilcPath = cwd ? join(cwd, '.trirlc', 'mcp.json') : null;
   const trilcConfig = trilcPath ? parseConfigFile(trilcPath) : null;
 
-  // Merge: trilc > project > global
+  // Merge: trirlc > project > global
   const sources: Array<McpConfigFile | null> = [trilcConfig, projectConfig, globalConfig];
   for (const config of sources) {
     if (!config?.mcpServers) continue;
@@ -131,7 +131,7 @@ function writeRawConfigFile(filepath: string, config: McpConfigFile): void {
 
 /**
  * Add or update an MCP server config.
- * Writes to .trilc/mcp.json (TriRLC-specific, highest priority) by default,
+ * Writes to .trirlc/mcp.json (TriRLC-specific, highest priority) by default,
  * or .claude/mcp.json project-local when `project` is true.
  */
 export function addMCPServerConfig(
@@ -141,7 +141,7 @@ export function addMCPServerConfig(
 ): void {
   const filepath = project
     ? join(cwd, '.claude', 'mcp.json')
-    : join(cwd, '.trilc', 'mcp.json');
+    : join(cwd, '.trirlc', 'mcp.json');
 
   const config = readRawConfigFile(filepath);
   config.mcpServers = config.mcpServers ?? {};
@@ -161,11 +161,11 @@ export function addMCPServerConfig(
 
 /**
  * Remove an MCP server config by name.
- * Searches .trilc/mcp.json first, then .claude/mcp.json project-local.
+ * Searches .trirlc/mcp.json first, then .claude/mcp.json project-local.
  */
 export function removeMCPServerConfig(name: string, cwd: string): boolean {
   const paths = [
-    join(cwd, '.trilc', 'mcp.json'),
+    join(cwd, '.trirlc', 'mcp.json'),
     join(cwd, '.claude', 'mcp.json'),
   ];
 
@@ -189,7 +189,7 @@ export function listProjectMCPServers(cwd: string): Array<MCPServerConfig & { so
   const seen = new Set<string>();
 
   const paths = [
-    join(cwd, '.trilc', 'mcp.json'),
+    join(cwd, '.trirlc', 'mcp.json'),
     join(cwd, '.claude', 'mcp.json'),
   ];
 

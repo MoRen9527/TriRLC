@@ -16,7 +16,7 @@ import {
 import type { SessionRecord } from "../session-store/types.js";
 import { publish } from "../localbus/bus.js";
 
-const LOG_PREFIX = "[trilc:cron]";
+const LOG_PREFIX = "[trirlc:cron]";
 
 export interface CronService {
   start(): Promise<void>;

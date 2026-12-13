@@ -2,7 +2,7 @@
 // Phase 2: Windows Scheduled Task registration via schtasks.exe.
 // Pattern adapted from vendor/openclaw/src/daemon/schtasks.ts.
 //
-// Log prefix: [trilc:daemon]
+// Log prefix: [trirlc:daemon]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
@@ -15,7 +15,7 @@ import type {
   DaemonServiceStartResult,
 } from "./service.js";
 
-const LOG_PREFIX = "[trilc:daemon]";
+const LOG_PREFIX = "[trirlc:daemon]";
 
 function resolveStateDir(config: TriRLCDaemonServiceConfig): string {
   return path.join(config.dataDir, "daemon");

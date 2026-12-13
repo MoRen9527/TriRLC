@@ -264,7 +264,7 @@ export function loadActiveHoursConfig(_dataDir?: string): ActiveHoursConfig {
       };
     } catch (err) {
       console.warn(
-        `[trilc:active-hours] Failed to parse TRILC_ACTIVE_HOURS: ` +
+        `[trirlc:active-hours] Failed to parse TRILC_ACTIVE_HOURS: ` +
         `${err instanceof Error ? err.message : String(err)}. Using defaults.`,
       );
     }

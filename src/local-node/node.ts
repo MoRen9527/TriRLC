@@ -59,7 +59,7 @@ export class LocalNode {
 
       // ── Post-loop guard: if nothing meaningful was emitted, log warning ──
       if (!hadMeaningfulOutput) {
-        console.warn(`[trilc/local-node] agent run completed with no valid output (possible reasoning-only response)`);
+        console.warn(`[trirlc/local-node] agent run completed with no valid output (possible reasoning-only response)`);
       }
     } finally {
       this.state = 'idle';
@@ -76,7 +76,7 @@ export class LocalNode {
   }
 
   async heartbeat(): Promise<void> {
-    console.log('[trilc/local-node] heartbeat', this.env.nodeId);
+    console.log('[trirlc/local-node] heartbeat', this.env.nodeId);
   }
 
   // ── Capability introspection ──

@@ -11,7 +11,7 @@ import fs from "node:fs";
 import type { CronJob, CronJobCreate, CronJobPatch, ExecutionLogEntry, ExecutionLogStatus } from "./types.js";
 import { parseCronSchedule } from "./scheduler.js";
 
-const LOG_PREFIX = "[trilc:cron]";
+const LOG_PREFIX = "[trirlc:cron]";
 
 // ── Schema ──
 

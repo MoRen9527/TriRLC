@@ -63,9 +63,9 @@ async function main(): Promise<void> {
         model: skill.model,
       });
     }
-    console.log(`[trilc] skills: ${loadedSkills.length} loaded into SkillTool registry`);
+    console.log(`[trirlc] skills: ${loadedSkills.length} loaded into SkillTool registry`);
   } catch (err) {
-    console.warn('[trilc] skills load failed (continuing):', (err as Error).message);
+    console.warn('[trirlc] skills load failed (continuing):', (err as Error).message);
   }
   // P3: bundled skills (absorbed from CC src/skills/bundled) — always available
   try {
@@ -81,21 +81,21 @@ async function main(): Promise<void> {
         model: skill.model,
       });
     }
-    console.log(`[trilc] bundled skills: ${bundled.map((s) => s.name).join(', ')}`);
+    console.log(`[trirlc] bundled skills: ${bundled.map((s) => s.name).join(', ')}`);
   } catch (err) {
-    console.warn('[trilc] bundled skills init failed (continuing):', (err as Error).message);
+    console.warn('[trirlc] bundled skills init failed (continuing):', (err as Error).message);
   }
   // P2 #2: AskUserQuestionTool (user interaction)
   registerAskUserQuestionTool();
-  console.log('[trilc] registered 14 CC-equivalent tools: Read, Write, Edit, Glob, Grep, LS, TodoWrite, TaskCreate, TaskList, TaskUpdate, SendMessage, AgentTool, SkillTool, AskUserQuestionTool');
+  console.log('[trirlc] registered 14 CC-equivalent tools: Read, Write, Edit, Glob, Grep, LS, TodoWrite, TaskCreate, TaskList, TaskUpdate, SendMessage, AgentTool, SkillTool, AskUserQuestionTool');
 
   // P6: Plan mode tools (EnterPlanMode + ExitPlanMode)
   import('./tools/plan-mode.js').then(
     ({ registerPlanModeTools }) => {
       registerPlanModeTools();
-      console.log('[trilc] P6: plan mode tools registered (EnterPlanMode, ExitPlanMode)');
+      console.log('[trirlc] P6: plan mode tools registered (EnterPlanMode, ExitPlanMode)');
     },
-    (err) => console.warn('[trilc] plan mode tools registration failed:', (err as Error).message),
+    (err) => console.warn('[trirlc] plan mode tools registration failed:', (err as Error).message),
   );
 
   // P6: Load persisted permission rules before daemon starts accepting requests
@@ -103,7 +103,7 @@ async function main(): Promise<void> {
     const { initPermissionStore } = await import('./server/interactions.js');
     initPermissionStore();
   } catch (err) {
-    console.warn('[trilc] permission store init failed (continuing):', (err as Error).message);
+    console.warn('[trirlc] permission store init failed (continuing):', (err as Error).message);
   }
 
   // Start local runtime daemon (heartbeat, node registration)
@@ -122,9 +122,9 @@ async function main(): Promise<void> {
       await mcp.connectAll(mcpConfigs);
       setMcpClientManager(mcp);
       registerMCPTool();
-      console.log(`[trilc] P6: MCP ready (${mcp.totalToolCount()} tools)`);
+      console.log(`[trirlc] P6: MCP ready (${mcp.totalToolCount()} tools)`);
     }
-  } catch (e) { console.warn('[trilc] MCP init failed:', (e as Error).message); }
+  } catch (e) { console.warn('[trirlc] MCP init failed:', (e as Error).message); }
 
   // LG-035 注入器架构：宿主 router 实现注入共用包（knowledge 路径公式/隔离语义保真）
   configureKnowledgePathResolver({
@@ -137,28 +137,28 @@ async function main(): Promise<void> {
 
   // REQ-018: the daemon registers its own PID after the server is listening.
   // The CLI no longer writes the PID file on spawn — this is the single
-  // source of truth for "where is the daemon" (works for `trilc run` too).
+  // source of truth for "where is the daemon" (works for `trirlc run` too).
   try {
     await registerPid(app.port);
   } catch (err) {
-    console.warn('[trilc] PID registration failed (continue):', (err as Error).message);
+    console.warn('[trirlc] PID registration failed (continue):', (err as Error).message);
   }
 
-  console.log(`[trilc] ready — node=${env.nodeId} port=${app.port} pid=${process.pid}`);
+  console.log(`[trirlc] ready — node=${env.nodeId} port=${app.port} pid=${process.pid}`);
 
   // ── Graceful shutdown (Windows + Linux compatible) ──
   // On Windows, SIGTERM from process.kill() maps to TerminateProcess.
   // On Linux, SIGTERM is a standard graceful shutdown signal.
   // The /shutdown POST endpoint provides an alternative for Windows.
   const shutdown = async (signal: string) => {
-    console.log(`[trilc] received ${signal}, shutting down gracefully...`);
+    console.log(`[trirlc] received ${signal}, shutting down gracefully...`);
     try {
       await app.stop();
       await daemon.stop();
       await unregisterPid(app.port);
-      console.log('[trilc] shutdown complete');
+      console.log('[trirlc] shutdown complete');
     } catch (err) {
-      console.error('[trilc] shutdown error:', err instanceof Error ? err.message : String(err));
+      console.error('[trirlc] shutdown error:', err instanceof Error ? err.message : String(err));
     }
     process.exit(0);
   };
@@ -193,6 +193,6 @@ async function main(): Promise<void> {
 try {
   await main();
 } catch (error) {
-  console.error('[trilc] failed to start', error);
+  console.error('[trirlc] failed to start', error);
   throw error;
 }

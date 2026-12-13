@@ -7,7 +7,7 @@
 //   - 合法转移：pending → triggered → passed（passed 需先 triggered，非法
 //     转移 409）；重放幂等（同 status 重复提交 no-op 200）。
 //   - 推进纪律（i5-1 门禁 7）：仅 updateReady 增量，transitionTo 转移表零
-//     改动；两入口（TriPilot/trilc chat）零执行增量，只读呈现 firstCollab。
+//     改动；两入口（TriPilot/trirlc chat）零执行增量，只读呈现 firstCollab。
 //
 // note 不持久（ReadyPhase 零 schema 字段新增；证据面归 OP 登记与验收执行
 // 本 verify/ 留档），仅作载荷契约透传。
