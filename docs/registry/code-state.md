@@ -302,6 +302,20 @@
 - **观察项（候窗勘修·CTO 已列候窗清单）**：TUI 输入层 useTerminalInput/parse-keypress 链对 ConPTY 裸 CR 路径不触发 return（字节级探针 GOT "0d" 实证到达 app stdin）·kitty CSI u（ESC[13u）形正常——人工键盘形补测入勘修窗首项（自动化注入形未覆盖人工面如实标注）。
 - 联调探针河源布局注：`test/acp-lt-probe.mts` import 相对路径系河源 worktree 布局假设——本机跑需同目录临时拷贝形（ESM 拒盘符裸路径）。
 
+### 全量测试 7 败既有谱固化（2026-12-13，commit 2291760 后读数·FSD·W2-0②·S3 裁承）
+
+- **读数基线**：`npm test` 全量 744 案=737 pass·**7 fail（既有谱·非 W2 新增回归基线）**——W2 窗内全量跑数若仍为此 7 案=既有照旧零新增；若出新案败=W2 改动回归实锚立查。
+- 7 案逐条（案名+所在文件+归因）：
+  1. `未设 TRILC_DATA_DIR 时回退 LOCALAPPDATA/trilc/.env`（test/env-fallback.test.ts）——单窗单跑即败·本机 Windows env 形态依赖（LOCALAPPDATA 回退断言面）·与本件改动面零交集。
+  2. `postHeartbeat 失败分类（obs 卡①）`（test/c15-compact.test.ts）——全量跑败·**单文件跑 11/11 全绿**=全量干扰形（他案 env/状态泄漏污染·非码病）。
+  3. `init-sync 五维收集与单维降级`（test/init-sync.test.ts）——单窗败·env/路径形态依赖族。
+  4. `fixed path: default resolves to %LOCALAPPDATA%/trilc/project-registry.json; TRILC_PROJECT_REGISTRY overrides (test isolation)`（test 案名自带 test isolation 字样=测试隔离债族）——Windows 路径形态依赖。
+  5. `P0 通道一/二端到端：createTriRLCApp 真实 HTTP 全局门（rmc-TriLC.md P0-1 向量复现）`（test/server/auth-gate-rejection.test.ts）——单窗败·HTTP 端到端面（端口/daemon 形态依赖）。
+  6. `QA-B. /v1/messages JSON — runtime dedup via stub DeepSeek`（test/server/qa-json-runtime-stub.test.ts）——单窗败·daemon/runtime 形态依赖。
+  7. `QA-D. /chat/completions JSON — runtime dedup via stub DeepSeek`（test/server/qa-json-runtime-stub.test.ts）——同上族。
+- **定性方法注**（独立验非转抄）：5 案单窗（两文件同窗小群跑）即败+所在文件与 W2 前改动面零交集=既有实锚；1 案（postHeartbeat）单文件 11/11 绿=全量干扰形；勘定窗=2026-12-13 W2-0（W1-3 commit 2291760 后全量读数）。
+- **隔离债标记**：全量干扰形（postHeartbeat）+test isolation 字样案=测试族隔离债（env 键 save/restore 缺口族）——修复候随手窗（P3 级·不立急件·候 STE 窗勘）。
+
 ## Sources
 
 - `../../src/runtime/`
