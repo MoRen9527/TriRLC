@@ -13,7 +13,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
@@ -23,6 +23,9 @@ export interface SeatDefinition {
   seat: string;
   agent: string;
   model?: string;
+  /** 席级工作目录覆盖（CEO 22:47 定谳·per-seat cwd 可设置）：seats-rlocal.json 配置面
+   * 可编辑；缺省走域默认根（TRILC_PROJECT_ROOT）——优先级链 def.cwd ?? 域根 ?? daemon cwd。 */
+  cwd?: string;
 }
 
 export interface SeatRuntimeState {
@@ -39,9 +42,25 @@ export interface SeatRuntimeState {
 
 /** attach 消息来源：daemon=holder/TOS 投递；tui=本 TUI；system=席回复/系统事件。 */
 export type SeatOrigin = 'daemon' | 'tui' | 'system';
+
+/** 中间过程态（B10 四点修②）：协议流 type=assistant 中间 content/tool_use 事件透传形。
+ * 瞬态不落 sidecar（emitSeatEvent 只持久化 type='message'），attach 重开不回放。 */
+export interface SeatProgressInfo {
+  kind: 'text_delta' | 'tool_call' | 'tool_result';
+  /** text_delta：增量文本段（CLI stream_event 行）。 */
+  delta?: string;
+  /** tool_call：工具名。 */
+  name?: string;
+  /** tool_call 参数摘要 / tool_result 内容摘要（daemon 侧已截断）。 */
+  summary?: string;
+  /** tool_result 错误标。 */
+  isError?: boolean;
+  /** agent loop 回合计数（协议行自带 turn）。 */
+  turn?: number;
+}
 export interface SeatStreamEvent {
   id: string;
-  type: 'message' | 'session' | 'turn_end' | 'error';
+  type: 'message' | 'session' | 'turn_end' | 'error' | 'progress';
   seat: string;
   at: string;
   origin: SeatOrigin;
@@ -53,6 +72,8 @@ export interface SeatStreamEvent {
   turnId?: string;
   ok?: boolean;
   error?: string;
+  /** type='progress' 时的中间过程载荷。 */
+  progress?: SeatProgressInfo;
 }
 export type SeatEventListener = (event: SeatStreamEvent) => void;
 
@@ -62,6 +83,8 @@ export type SeatEventListener = (event: SeatStreamEvent) => void;
 export interface TurnWaiter {
   turnId: string;
   origin?: SeatOrigin;
+  /** 本轮受理时刻（ISO）——seat_busy 排队观感读数源（B10 四点修③）。 */
+  startedAt: string;
   resolve: (r: { ok: boolean; reply: string; sessionId?: string; error?: string }) => void;
   timer: NodeJS.Timeout;
   graceTimer?: NodeJS.Timeout;
@@ -77,6 +100,8 @@ interface SeatProc {
   lastReplyAt?: string;
   busyTurn: TurnWaiter | null;
   restarts: number;
+  /** 本 daemon 生命周期内受理的回合序数（排队观感「在跑第 N 轮」读数源·③）。 */
+  turnSeq: number;
   lastError?: string;
 }
 
@@ -146,6 +171,15 @@ function loadRoster(): SeatDefinition[] {
   }
   writeFileSync(p, JSON.stringify({ version: 1, description: 'R 本地域 14 席名册（trirlc chat 常驻形·M4.5）', seats: DEFAULT_SEATS }, null, 2) + '\n');
   return DEFAULT_SEATS;
+}
+
+// ── B10 四点修④(b)（CEO 22:47 定谳补笔并入）：席 cwd 优先级链 ──
+// headless 席 cwd 不得落宿主共享域（C:\Users\jedih 实锚=M 面转录/ListAgents 串域根因）。
+// 链形=席级显式配置 ?? 域默认根（TRILC_PROJECT_ROOT）?? daemon cwd——per-seat 可设置
+// （seats-rlocal.json 配置面），域默认根兜底，代码零硬编码单一根。
+export function seatDomainCwd(def: Pick<SeatDefinition, 'seat' | 'cwd'>): string {
+  if (def.cwd && def.cwd.trim()) return def.cwd;
+  return process.env.TRILC_PROJECT_ROOT ?? process.cwd();
 }
 
 export class SeatSessionManager {
@@ -262,6 +296,25 @@ export class SeatSessionManager {
     });
   }
 
+  /** seat_busy 排队观感读数（B10 四点修③）：在途轮受理时刻+回合序数；空闲=null。 */
+  busyInfo(seat: string): { busyTurnSeq: number; busyStartedAt: string } | null {
+    const proc = this.procs.get(seat);
+    if (!proc?.busyTurn) return null;
+    return { busyTurnSeq: proc.turnSeq, busyStartedAt: proc.busyTurn.startedAt };
+  }
+
+  /** ④(b) 域认知注入文案：daemon 按现役名册生成，经 spawn env 下发 CLI 追加系统提示。
+   * CLI 不自行编造域事实（名册真源=本管理器 roster）。 */
+  private domainNote(def: SeatDefinition): string {
+    const roster = this.roster();
+    const seats = roster.map((d) => d.seat).join(' / ');
+    return [
+      `你是 ${def.seat}（R 面本地域·TriRLC 域常驻席，agent=${def.agent}）。`,
+      `本域名册（${roster.length} 席）= ${seats}；这是你的同僚面，对外自称一律用 ${def.seat}，不用任何 m- 系名。`,
+      `工具面若出现 m- 系（M 面服务域）或其他域席名册，那是他域视图，不是你的同僚面，勿对应其中任何一席。`,
+    ].join('\n');
+  }
+
   private handleProtocolLine(def: SeatDefinition, proc: SeatProc, line: string): void {
     const t = line.trim();
     if (!t) return;
@@ -293,6 +346,46 @@ export class SeatSessionManager {
       }
       return;
     }
+    // ── B10 四点修②：中间过程态透传 ──
+    // CLI 协议流已有三路中间事件（chat-headless writeOut）：stream_event=token 增量、
+    // tool_call/tool_result=工具行——旧形全部丢弃=投递后只等终态「像死机」根因。
+    // progress 瞬态不落 sidecar（只 fanout 在线订阅者），attach 重开不回放。
+    if (obj.type === 'stream_event' && typeof obj.delta === 'string') {
+      this.emitSeatEvent(def.seat, {
+        type: 'progress', origin: 'system', role: 'assistant',
+        sessionId: proc.sessionId, turnId: proc.busyTurn?.turnId,
+        progress: {
+          kind: 'text_delta', delta: obj.delta,
+          ...(typeof obj.turn === 'number' ? { turn: obj.turn } : {}),
+        },
+      });
+      return;
+    }
+    if (obj.type === 'tool_call') {
+      this.emitSeatEvent(def.seat, {
+        type: 'progress', origin: 'system', role: 'assistant',
+        sessionId: proc.sessionId, turnId: proc.busyTurn?.turnId,
+        progress: {
+          kind: 'tool_call',
+          name: typeof obj.name === 'string' ? obj.name : '',
+          summary: typeof obj.arguments === 'string' ? obj.arguments.slice(0, 200) : undefined,
+          ...(typeof obj.turn === 'number' ? { turn: obj.turn } : {}),
+        },
+      });
+      return;
+    }
+    if (obj.type === 'tool_result') {
+      this.emitSeatEvent(def.seat, {
+        type: 'progress', origin: 'system', role: 'assistant',
+        sessionId: proc.sessionId, turnId: proc.busyTurn?.turnId,
+        progress: {
+          kind: 'tool_result', isError: obj.is_error === true,
+          summary: typeof obj.content === 'string' ? obj.content.slice(0, 200) : undefined,
+          ...(typeof obj.turn === 'number' ? { turn: obj.turn } : {}),
+        },
+      });
+      return;
+    }
     if (obj.type === 'result') {
       const reply = typeof obj.result === 'string' ? obj.result : proc.lastAssistant;
       const isError = obj.is_error === true;
@@ -315,6 +408,31 @@ export class SeatSessionManager {
     }
   }
 
+  /** ④(b) 历史档迁移垫片：cwd 域投影换根后，uuid 唯一档若在旧 slug 目录而新 slug 缺档
+   * 则搬档续链——否则 resolveResume 命中旧档、新写入落新档=同 sessionId 双档劈叉。
+   * uuid 全域唯一，跨 slug 同名不可能；迁移失败不阻断拉起（resume 全域扫描本就可读，
+   * 仅写入劈叉风险，记日志诊断）。 */
+  private migrateSeatHistory(resumeId: string, newCwd: string): void {
+    try {
+      const projectsRoot = join(dataDir(), 'projects');
+      if (!existsSync(projectsRoot)) return;
+      const target = new SessionHistoryStore(projectsRoot, 'trirlc-0.9.1').sessionPath(resumeId, newCwd);
+      if (existsSync(target)) return;
+      for (const slug of readdirSync(projectsRoot)) {
+        const candidate = join(projectsRoot, slug, `${resumeId}.jsonl`);
+        if (!existsSync(candidate) || candidate === target) continue;
+        mkdirSync(dirname(target), { recursive: true });
+        renameSync(candidate, target);
+        try {
+          const logDir = join(dataDir(), 'daemon');
+          mkdirSync(logDir, { recursive: true });
+          appendFileSync(join(logDir, 'seat-migrate.log'), `[migrate] ${resumeId} ${slug} → moved at ${new Date().toISOString()}\n`, 'utf-8');
+        } catch { /* 日志面零阻断 */ }
+        return;
+      }
+    } catch { /* 迁移失败不阻断常驻席拉起 */ }
+  }
+
   private spawnSeat(def: SeatDefinition, resumeId?: string): SeatProc {
     const args = [
       join(distDir(), 'cli.js'),
@@ -325,14 +443,18 @@ export class SeatSessionManager {
     ];
     if (def.model) args.push('--model', def.model);
     if (resumeId) args.push('--resume', resumeId); // 非 fork=续写原盘档
-    const cwd = process.env.TRILC_PROJECT_ROOT ?? process.cwd();
+    const cwd = seatDomainCwd(def);
+    if (resumeId) this.migrateSeatHistory(resumeId, cwd);
+    // ④(b)：cwd 域投影 + 子 env 显式钉 TRILC_PROJECT_ROOT（CLI 内部解析同值同源）+
+    // TRILC_SEAT_DOMAIN_NOTE 域认知注入（CLI 追加系统提示，CLI 不自造域事实）。
+    const childEnv = { ...process.env, TRILC_PROJECT_ROOT: cwd, TRILC_SEAT_DOMAIN_NOTE: this.domainNote(def) };
     const child = spawn(process.execPath, args, {
       cwd,
-      env: process.env,
+      env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     }) as ChildProcessWithoutNullStreams;
-    const proc: SeatProc = { child, def, cwd, sessionId: resumeId, lastAssistant: '', busyTurn: null, restarts: resumeId ? 1 : 0 };
+    const proc: SeatProc = { child, def, cwd, sessionId: resumeId, lastAssistant: '', busyTurn: null, restarts: resumeId ? 1 : 0, turnSeq: 0 };
     (child as unknown as { startedAtMs?: number }).startedAtMs = Date.now();
     try {
       const logDir = join(dataDir(), 'daemon');
@@ -381,6 +503,7 @@ export class SeatSessionManager {
     }
     proc.lastAssistant = '';
     const turnId = randomUUID();
+    proc.turnSeq += 1; // ③：受理即计数（busyInfo「在跑第 N 轮」读数源）
     const envelope = JSON.stringify({
       type: 'user',
       message: { role: 'user', content: message },
@@ -388,7 +511,7 @@ export class SeatSessionManager {
       parent_tool_use_id: null,
     }) + '\n';
     return await new Promise((resolve) => {
-      const waiter: TurnWaiter = { turnId, origin, resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
+      const waiter: TurnWaiter = { turnId, origin, startedAt: new Date().toISOString(), resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
       waiter.timer = setTimeout(() => onTurnTimeout(proc!, waiter, timeoutMs), timeoutMs);
       proc.busyTurn = waiter; // BN1③（T-03）：本轮唯一绑定
       proc.child.stdin.write(envelope);

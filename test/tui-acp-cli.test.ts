@@ -12,7 +12,12 @@ import { join, dirname } from 'node:path';
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli.js');
 
 function runCli(args: string[]): { status: number; output: string } {
-  const r = spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf-8', timeout: 15000 });
+  // 测试隔离债顺手修（2026-12-14 四点修窗·registry 隔离债族+1 实锚）：母链 env 若带
+  // TRLC_BOD_RELAY_URL/TOKEN（宿主 daemon 侧合法配置），C4 兜底三律负路径测试的门会被
+  // env 供值侧通→startChatTui 无 TTY 挂死→timeout 假败。本文件测 CLI 门语义，洗键面=
+  // 与被测行为一致（门判据只认显式旗标+子进程 env 缺省形）。
+  const { TRLC_BOD_RELAY_URL: _scrubUrl, TRLC_BOD_RELAY_TOKEN: _scrubToken, ...env } = process.env;
+  const r = spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf-8', timeout: 15000, env });
   return { status: r.status ?? -1, output: (r.stderr ?? '') + '\n' + (r.stdout ?? '') };
 }
 

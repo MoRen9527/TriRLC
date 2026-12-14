@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { SeatSessionManager } from '../src/orchestration/seat-sessions.js';
+import { SeatSessionManager, seatDomainCwd } from '../src/orchestration/seat-sessions.js';
 import { registerSeatAttachServer, seatAttachPath } from '../src/server/seat-attach.js';
+import { SessionHistoryStore } from '@tricompany/agent-core';
 
 function setupManager() {
   const dir = mkdtempSync(join(tmpdir(), 'seat-attach-'));
@@ -25,6 +26,7 @@ function setupManager() {
     lastAssistant: '',
     busyTurn: null,
     restarts: 0,
+    turnSeq: 0,
   };
   mgr.procs.set('r-fsd', proc);
   return { dir, mgr, proc };
@@ -128,5 +130,124 @@ test('attach WS: 路径识别+坏 token 拒连+attached 回填+live origin 扇�
   } finally {
     registration.closeAll();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+// ── B10 四点修②：中间过程态透传（progress 瞬态扇出·不落 sidecar 不进历史）──
+test('attach progress: stream_event/tool_call/tool_result 透传扇出，历史面零污染', async () => {
+  const { dir, mgr, proc } = setupManager();
+  try {
+    const events: any[] = [];
+    const unsubscribe = mgr.subscribe('r-fsd', (event: any) => events.push(event));
+    const turn = mgr.deliver('r-fsd', 'probe', 5000, 'daemon');
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'stream_event', delta: '正在', turn: 1 }));
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'stream_event', delta: '分析', turn: 1 }));
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'tool_call', name: 'ShellExec', arguments: '{"command":"dir"}', turn: 1 }));
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'tool_result', is_error: false, content: 'file-a.txt', turn: 1 }));
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: '', tool_calls: [{ id: 'c1' }] } }));
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: 'final answer' } }));
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'result', result: 'final answer', is_error: false }));
+    assert.equal((await turn).ok, true);
+    const progress = events.filter((event) => event.type === 'progress');
+    assert.equal(progress.length, 4);
+    assert.deepEqual(progress.map((event) => event.progress.kind),
+      ['text_delta', 'text_delta', 'tool_call', 'tool_result']);
+    assert.equal(progress[0].progress.delta, '正在');
+    assert.equal(progress[2].progress.name, 'ShellExec');
+    assert.equal(progress[3].progress.isError, false);
+    assert.ok(progress.every((event) => typeof event.turnId === 'string' && event.turnId.length > 0), 'progress 绑定本轮 turnId');
+    // assistant 空 content+tool_calls 不重复扇出（tool_call 行已覆盖）；终态 message 正常
+    const messages = events.filter((event) => event.type === 'message' && event.role === 'assistant');
+    assert.deepEqual(messages.map((event) => event.content), ['final answer']);
+    // 瞬态不落 sidecar：历史面只有 message 系（user+assistant）
+    const history = mgr.transcript('r-fsd').messages;
+    assert.equal(history.length, 2);
+    assert.ok(history.every((event) => event.type === 'message'));
+    unsubscribe();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── B10 四点修③：seat_busy 排队观感读数（busyTurnSeq/busyStartedAt）──
+test('attach busy 读数: 在途轮暴露 busyInfo，结清后 null，409 读数链完备', async () => {
+  const { dir, mgr, proc } = setupManager();
+  try {
+    assert.equal(mgr.busyInfo('r-fsd'), null, '空闲=无在途轮');
+    const holderTurn = mgr.deliver('r-fsd', 'holder long turn', 5000, 'daemon');
+    const busy = mgr.busyInfo('r-fsd');
+    assert.ok(busy, '在途轮=有读数');
+    assert.equal(busy.busyTurnSeq, 1, '本 daemon 生命周期首轮=第 1 轮');
+    assert.ok(!Number.isNaN(Date.parse(busy.busyStartedAt)), 'busyStartedAt=ISO 可解析');
+    const concurrent = await mgr.deliver('r-fsd', 'tui queued', 5000, 'tui');
+    assert.match(concurrent.error, /seat_busy:r-fsd/);
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'result', result: 'done', is_error: false }));
+    assert.equal((await holderTurn).ok, true);
+    assert.equal(mgr.busyInfo('r-fsd'), null, '结清后=无在途轮');
+    const second = mgr.deliver('r-fsd', 'second', 5000, 'daemon');
+    assert.equal(mgr.busyInfo('r-fsd')?.busyTurnSeq, 2, '第二轮序数递增');
+    mgr.handleProtocolLine(proc.def, proc, JSON.stringify({ type: 'result', result: 'done2', is_error: false }));
+    assert.equal((await second).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── B10 四点修④(b)（CEO 22:47 补笔·断言⑤）：席 cwd 优先级链三段各验 ──
+test('seatDomainCwd: 席级配置 > 域默认根 > daemon cwd 三段链', () => {
+  const previous = process.env.TRILC_PROJECT_ROOT;
+  try {
+    process.env.TRILC_PROJECT_ROOT = 'D:\\Code\\ai\\trirlc-repo';
+    // 段 1：席级显式配置最优先（per-seat cwd 可设置·不硬编码单一根）
+    assert.equal(seatDomainCwd({ seat: 'r-fsd', cwd: 'D:\\Code\\ai\\trirlc-repo\\TriRLC' }), 'D:\\Code\\ai\\trirlc-repo\\TriRLC');
+    assert.equal(seatDomainCwd({ seat: 'r-ste', cwd: '  ' }), 'D:\\Code\\ai\\trirlc-repo', '空白 cwd 视为未配置落域根');
+    // 段 2：未配置席=域默认根 TRILC_PROJECT_ROOT
+    assert.equal(seatDomainCwd({ seat: 'r-cos' }), 'D:\\Code\\ai\\trirlc-repo');
+    // 段 3：域根也未配置=回退 daemon cwd（现役缺省形）
+    delete process.env.TRILC_PROJECT_ROOT;
+    assert.equal(seatDomainCwd({ seat: 'r-cos' }), process.cwd(), '未配置=回退 daemon cwd');
+  } finally {
+    if (previous === undefined) delete process.env.TRILC_PROJECT_ROOT;
+    else process.env.TRILC_PROJECT_ROOT = previous;
+  }
+});
+
+test('domainNote: 席自称+本域名册+他域警示三要素齐备', () => {
+  const { dir, mgr } = setupManager();
+  try {
+    const note = (mgr as any).domainNote({ seat: 'r-cos', agent: 'ceo-chief-of-staff' });
+    assert.match(note, /你是 r-cos/);
+    assert.match(note, /对外自称一律用 r-cos/);
+    assert.match(note, /r-cos \/ r-cao/, '本域名册含 r- 系席位清单');
+    assert.match(note, /m- 系（M 面服务域）/, '他域警示在场');
+    assert.ok(!note.includes('undefined'), '无未定义值泄漏');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── B10 四点修④(b)：历史档迁移垫片（防 cwd 换根同 sessionId 双档劈叉）──
+test('migrateSeatHistory: 旧 slug 档搬入新 slug，已有目标档零动作，无档零动作', () => {
+  const { dir, mgr } = setupManager();
+  try {
+    const projectsRoot = join(dir, 'projects');
+    const oldSlug = 'C--Users-jedih';
+    const newCwd = join(dir, 'TriRLC-root');
+    const sessionId = '123e4567-e89b-12d3-a456-426614174000';
+    mkdirSync(join(projectsRoot, oldSlug), { recursive: true });
+    writeFileSync(join(projectsRoot, oldSlug, `${sessionId}.jsonl`), '{"role":"user","content":"legacy"}\n', 'utf-8');
+    (mgr as any).migrateSeatHistory(sessionId, newCwd);
+    // slug=整条 cwd 路径投影（非目录名）——期望路径经 SessionHistoryStore 同源推导
+    const newPath = new SessionHistoryStore(projectsRoot, 'trirlc-0.9.1').sessionPath(sessionId, newCwd);
+    assert.ok(existsSync(newPath), '档已搬入新 slug 目录');
+    assert.ok(!existsSync(join(projectsRoot, oldSlug, `${sessionId}.jsonl`)), '旧 slug 档已移走（rename 非 copy）');
+    // 目标已存在→零动作不覆盖
+    writeFileSync(newPath, '{"role":"user","content":"new-root-current"}\n', 'utf-8');
+    writeFileSync(join(projectsRoot, oldSlug, `${sessionId}.jsonl`), '{"role":"user","content":"stray"}\n', 'utf-8');
+    (mgr as any).migrateSeatHistory(sessionId, newCwd);
+    assert.ok(!existsSync(join(projectsRoot, oldSlug, `${sessionId}.jsonl`)) === false, '目标已有档时旧档不动（零动作）');
+    assert.match(readFileSync(newPath, 'utf-8'), /new-root-current/, '目标已有档不被旧档覆盖');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

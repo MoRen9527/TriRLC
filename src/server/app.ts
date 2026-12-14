@@ -2574,6 +2574,8 @@ export function createTriRLCApp(env: TriRLCEnv) {
                 error: busy ? 'seat_busy' : result.error,
                 seat,
                 sessionId: result.sessionId,
+                // ③：排队观感读数（在途轮受理时刻+回合序数）——TUI 排队态进度显示源。
+                ...(busy ? manager.busyInfo(seat) ?? {} : {}),
               }));
             } catch (error) {
               res.writeHead(400, { 'content-type': 'application/json' });

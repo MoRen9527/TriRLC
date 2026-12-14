@@ -93,6 +93,16 @@ export async function runHeadlessChat(opts: HeadlessChatOptions): Promise<void> 
     }
   }
 
+  // ④(b) 域认知注入（B10 四点修·daemon spawnSeat 经 TRILC_SEAT_DOMAIN_NOTE 下发）：
+  // 追加到合同提示词尾部；无合同提示词时独立成段。域事实（名册/自称/他域警示）全部
+  // 由 daemon 侧生成，CLI 只透传不编造。
+  const domainNote = (process.env.TRILC_SEAT_DOMAIN_NOTE ?? '').trim();
+  if (domainNote) {
+    systemPrompt = systemPrompt
+      ? `${systemPrompt}\n\n# 域认知（daemon 注入）\n${domainNote}`
+      : `# 域认知（daemon 注入）\n${domainNote}`;
+  }
+
   // 会话历史
   const dataDir = env.dataDir;
   const store = new SessionHistoryStore(join(dataDir, 'projects'), 'trirlc-0.9.1');
