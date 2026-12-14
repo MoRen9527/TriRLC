@@ -609,6 +609,30 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
     process.exit(1);
   }
 
+  // Step 4.2: chat 401 前置探针（BOD 捎带单 2026-12-14·禁裸甩 raw 401）——daemon P0 门
+  // fail-closed 全拒面（TRILC_INTERNAL_TOKEN 未加载=新终端未继承 User 块/daemon 未配置/
+  // token 不一致三型），chat 启动前显式行动指引替代 TUI 内裸 401。
+  {
+    const chatAuthToken = getDaemonToken();
+    const probe = await fetch(`http://127.0.0.1:${port}/internal/v1/notifications`, {
+      headers: { 'x-internal-token': chatAuthToken ?? '' },
+    }).catch(() => null);
+    if (probe && probe.status === 401) {
+      const probeBody = await probe.json().catch(() => ({})) as { error?: unknown };
+      if (!chatAuthToken) {
+        console.error('[trirlc] chat 拒启：TRILC_INTERNAL_TOKEN 未加载（CLI 进程 env 缺该变量）。');
+      } else if (String(probeBody.error ?? '') === 'internal_auth_disabled') {
+        console.error('[trirlc] chat 拒启：daemon 未配置 TRILC_INTERNAL_TOKEN（P0 安全门缺省全拒）。');
+      } else {
+        console.error('[trirlc] chat 拒启：TRILC_INTERNAL_TOKEN 与 daemon 不一致。');
+      }
+      console.error('  修复：重开终端（重载 User 环境块），或在当前会话执行：');
+      console.error("  $env:TRILC_INTERNAL_TOKEN=[Environment]::GetEnvironmentVariable('TRILC_INTERNAL_TOKEN','User')");
+      console.error('  然后重试 chat。');
+      process.exit(1);
+    }
+  }
+
   // Step 4.5: fetch notifications (REQ-021) — pass via TUI options (no console.log
   // before TUI; Ink needs clean terminal state for first paint).
   const notificationMessages: Array<{ role: 'assistant'; content: string }> = [];
@@ -963,7 +987,7 @@ async function configRequest(port: number, method: string, path: string, body?: 
     if (String(json.error ?? '') === 'internal_auth_disabled') {
       throw new Error('daemon 未配置 TRILC_INTERNAL_TOKEN（P0 安全门缺省全拒）——配置该 env 后重启 daemon 再试');
     }
-    throw new Error('鉴权失败：TRILC_INTERNAL_TOKEN 未设置或与 daemon 不一致');
+    throw new Error('鉴权失败：TRILC_INTERNAL_TOKEN 未加载或与 daemon 不一致——重开终端，或执行 $env:TRILC_INTERNAL_TOKEN=[Environment]::GetEnvironmentVariable(\'TRILC_INTERNAL_TOKEN\',\'User\') 后重试');
   }
   if (!res.ok) {
     throw new Error(json && 'error' in json ? String(json.error) : `HTTP ${res.status}`);
