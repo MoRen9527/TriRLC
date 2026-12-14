@@ -692,7 +692,11 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
       await resolver.loadAll();
       const sp = resolver.getSystemPrompt(agent);
       if (sp) resumeOpts = { ...(resumeOpts ?? {}), systemPrompt: sp };
-    } catch { /* 契约人格注入失败不阻 TUI（daemon 默认人格兜底） */ }
+      else console.error(`[chat] --agent ${agent} 契约人格注入失败: systemPrompt 未解析（席名未命中或合同缺 systemPrompt 段）——默认人格兜底（B10 缺陷① 禁静默形）`);
+    } catch (e) {
+      // B10 缺陷① (b)：注入失败禁静默——显式 stderr 报错（席名+原因），不阻 TUI
+      console.error(`[chat] --agent ${agent} 契约人格注入失败: ${e instanceof Error ? e.message : String(e)}——默认人格兜底`);
+    }
   }
 
   // 流程（编号多选 + 命名问答 + 汇总确认 + assemble 提交）。员工 --agent 会话
