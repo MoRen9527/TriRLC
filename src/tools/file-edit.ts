@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, isAbsolute, dirname } from 'node:path';
 import { register as registerTool, type ToolContext } from '@tricompany/agent-core';
+import { checkSeatWritePath, getActiveSeatPolicy } from '../orchestration/seat-policy.js';
 
 // ── Quote normalization (A级复制 from CC FileEditTool/utils.ts) ──
 // CC's fuzzy match: when exact old_string match fails, normalize curly quotes
@@ -73,14 +74,24 @@ export function registerEditTool(): void {
       const absolutePath = isAbsolute(filePath)
         ? filePath
         : resolve(base, filePath);
+      const normalizedTarget = resolve(absolutePath);
+
+      // ── TD-005 seat 写面白名单（fail-closed·seat 工具面激活时生效）──
+      const seatPolicy = getActiveSeatPolicy();
+      if (seatPolicy) {
+        const denied = checkSeatWritePath(normalizedTarget, base, seatPolicy, 'Edit');
+        if (denied) return JSON.stringify(denied);
+      }
 
       // REQ-014b defense: edits must stay within the agent workspace
-      const workspaceRoot = resolve(base);
-      const normalizedTarget = resolve(absolutePath);
-      if (!normalizedTarget.startsWith(workspaceRoot + '\\') && normalizedTarget !== workspaceRoot) {
-        return JSON.stringify({
-          error: `edit path outside workspace: ${normalizedTarget} (workspace: ${workspaceRoot})`,
-        });
+      // 席位工具面（seatPolicy 激活）= 写面边界由配置白名单收口（见上）。
+      if (!seatPolicy) {
+        const workspaceRoot = resolve(base);
+        if (!normalizedTarget.startsWith(workspaceRoot + '\\') && normalizedTarget !== workspaceRoot) {
+          return JSON.stringify({
+            error: `edit path outside workspace: ${normalizedTarget} (workspace: ${workspaceRoot})`,
+          });
+        }
       }
 
       try {

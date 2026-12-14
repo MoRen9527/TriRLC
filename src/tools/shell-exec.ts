@@ -10,6 +10,7 @@ import {
   type ProcessSupervisor,
   type ToolContext,
 } from '@tricompany/agent-core';
+import { checkSeatShellExec, getActiveSeatPolicy } from '../orchestration/seat-policy.js';
 
 // ── Security policy ──
 
@@ -111,6 +112,13 @@ export function registerShellExecTool(opts: ShellExecOptions): void {
       const cwd = (args.cwd as string) || ctx?.cwd || process.cwd();
 
       if (!command) return JSON.stringify({ error: 'command is required' });
+
+      // ── TD-005 seat 写面闸（间接写面通道·fail-closed）：席位工具面激活时生效 ──
+      const seatPolicy = getActiveSeatPolicy();
+      if (seatPolicy) {
+        const denied = checkSeatShellExec(seatPolicy);
+        if (denied) return JSON.stringify(denied);
+      }
 
       // ── Policy gate ──
       const policy = checkShellPolicy(command);

@@ -5,6 +5,7 @@
 import { writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { resolve, isAbsolute, dirname } from 'node:path';
 import { register as registerTool, type ToolContext } from '@tricompany/agent-core';
+import { checkSeatWritePath, getActiveSeatPolicy } from '../orchestration/seat-policy.js';
 
 export function registerWriteTool(): void {
   registerTool(
@@ -45,15 +46,26 @@ export function registerWriteTool(): void {
       const absolutePath = isAbsolute(filePath)
         ? filePath
         : resolve(base, filePath);
+      const normalizedTarget = resolve(absolutePath);
+
+      // ── TD-005 seat 写面白名单（fail-closed·seat 工具面激活时生效）──
+      // 未配置=受控拒写（显式错误回吐）；已配置=目标须落允许路径域内。
+      const seatPolicy = getActiveSeatPolicy();
+      if (seatPolicy) {
+        const denied = checkSeatWritePath(normalizedTarget, base, seatPolicy, 'Write');
+        if (denied) return JSON.stringify(denied);
+      }
 
       // REQ-014b+defense: write path must stay within the agent workspace.
       // Prevents the agent from writing outside its cwd (e.g. System32).
-      const workspaceRoot = resolve(base);
-      const normalizedTarget = resolve(absolutePath);
-      if (!normalizedTarget.startsWith(workspaceRoot + '\\') && normalizedTarget !== workspaceRoot) {
-        return JSON.stringify({
-          error: `write path outside workspace: ${normalizedTarget} (workspace: ${workspaceRoot})`,
-        });
+      // 席位工具面（seatPolicy 激活）= 写面边界由配置白名单收口（见上）。
+      if (!seatPolicy) {
+        const workspaceRoot = resolve(base);
+        if (!normalizedTarget.startsWith(workspaceRoot + '\\') && normalizedTarget !== workspaceRoot) {
+          return JSON.stringify({
+            error: `write path outside workspace: ${normalizedTarget} (workspace: ${workspaceRoot})`,
+          });
+        }
       }
 
       try {

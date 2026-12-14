@@ -17,6 +17,7 @@ import {
   agentLoop,
   SessionHistoryStore,
   resolveResume,
+  listTools,
   type HistoryMessage,
   type SessionHistoryHook,
 } from '@tricompany/agent-core';
@@ -32,6 +33,7 @@ import { registerSendMessageTool } from '../tools/send-message.js';
 import { registerAgentTool } from '../tools/agent-tool.js';
 import { registerShellExecTool, getDefaultSupervisor } from '../tools/shell-exec.js';
 import { readEnv } from '../config/env.js';
+import { resolveSeatPolicy, setActiveSeatPolicy, isToolAllowedBySeatPolicy, buildDomainRedeclaration } from '../orchestration/seat-policy.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,18 +64,31 @@ export async function runHeadlessChat(opts: HeadlessChatOptions): Promise<void> 
   console.log = (...a: unknown[]) => { console.error(...a); };
   void stdoutLog;
   const env = readEnv();
+  // ── TD-005 seat 工具面策略激活（写面白名单 fail-closed + 允许工具集过滤） ──
+  // 席位身份来源：daemon spawnSeat 传 -n <seat>（opts.name）或 env TRILC_SEAT_NAME。
+  // 策略解析：seats-rlocal.json 席条目（per-seat）?? env ?? 未配置（fail-closed）。
+  const seatName = opts.name?.trim() || process.env.TRILC_SEAT_NAME?.trim() || null;
+  const seatPolicy = resolveSeatPolicy(seatName);
+  setActiveSeatPolicy(seatPolicy);
   // 工具注册（与 daemon index.ts main 同族集合；MCP/skills 候后续窗）
-  registerReadTool();
-  registerWriteTool();
-  registerEditTool();
-  registerGlobTool();
-  registerGrepTool();
-  registerLSTool();
-  registerTodoWriteTool();
-  registerTaskTools();
-  registerSendMessageTool();
-  registerAgentTool();
-  registerShellExecTool({ supervisor: getDefaultSupervisor() });
+  // 允许工具集配置时仅注册清单内工具（视图过滤）；未配置=全工具照旧。
+  const toolRegistrars: Array<{ tools: string[]; register: () => void }> = [
+    { tools: ['Read'], register: registerReadTool },
+    { tools: ['Write'], register: registerWriteTool },
+    { tools: ['Edit'], register: registerEditTool },
+    { tools: ['Glob'], register: registerGlobTool },
+    { tools: ['Grep'], register: registerGrepTool },
+    { tools: ['LS'], register: registerLSTool },
+    { tools: ['TodoWrite'], register: registerTodoWriteTool },
+    { tools: ['TaskCreate', 'TaskList', 'TaskUpdate'], register: registerTaskTools },
+    { tools: ['SendMessage'], register: registerSendMessageTool },
+    { tools: ['AgentTool'], register: registerAgentTool },
+    { tools: ['shell_exec'], register: () => registerShellExecTool({ supervisor: getDefaultSupervisor() }) },
+  ];
+  for (const entry of toolRegistrars) {
+    if (!entry.tools.some((tool) => isToolAllowedBySeatPolicy(seatPolicy, tool))) continue;
+    entry.register();
+  }
 
   // 契约 system prompt（singleton 显式 sourceRoot：env 优先→dev 兄弟仓回退）
   let systemPrompt: string | undefined;
@@ -142,7 +157,13 @@ export async function runHeadlessChat(opts: HeadlessChatOptions): Promise<void> 
     model: model ?? '(default)',
     permissionMode,
     agent: opts.agent ?? null,
-    tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'LS', 'TodoWrite', 'Task', 'SendMessage', 'Agent', 'ShellExec'],
+    tools: listTools(),
+    ...(seatName ? { seat: seatName } : {}),
+    seat_policy: {
+      write: seatPolicy.write.configured ? 'configured' : 'fail-closed-unconfigured',
+      write_source: seatPolicy.write.source,
+      allowed_tools: seatPolicy.tools.allowedTools,
+    },
     trirlc_version: '0.9.1',
     session_history: store.sessionPath(sessionId, cwd),
   });
@@ -176,11 +197,15 @@ export async function runHeadlessChat(opts: HeadlessChatOptions): Promise<void> 
     const turnAbort = new AbortController();
     turnAbortRef.current = turnAbort;
     const timeout = setTimeout(() => turnAbort.abort(), turnTimeoutMs);
+    // TD-023 域认知重声明（每回合硬钉）：模型输入侧 user 消息前置重申域认知+旧误勿沿用。
+    // 盘档（store）与协议 user 行仍记原文本——重声明不落盘不进入 resume 种子。
+    const redeclaration = buildDomainRedeclaration(seatName, domainNote);
+    const modelUserContent = redeclaration ? `${redeclaration}\n\n---\n\n${text}` : text;
     try {
       for await (const ev of agentLoop({
         model,
         systemPrompt,
-        messages: [...seed, { role: 'user', content: text }] as HistoryMessage[] as never[],
+        messages: [...seed, { role: 'user', content: modelUserContent }] as HistoryMessage[] as never[],
         history: hook,
         permissionMode: permissionMode as never,
         maxTurns,

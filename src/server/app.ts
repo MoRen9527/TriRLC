@@ -27,6 +27,7 @@ import { isPlanModeActive, PLAN_MODE_WHITELIST } from '../tools/plan-mode.js';
 import { validateMessage, type GuardResult } from '@tricompany/agent-core';
 import { listAgents as listClaudeAgents, sendMessage as sendClaudeMessage } from '../orchestration/session-bridge.js';
 import { getSeatSessionManager } from '../orchestration/seat-sessions.js';
+import { buildRlocalRosterView } from '../orchestration/seat-roster-view.js';
 import { registerSeatAttachServer } from './seat-attach.js';
 import type { Message, ToolDefinition, UsageSummary } from 'trimodel';
 import { createModelClient } from 'trimodel';
@@ -2698,6 +2699,29 @@ export function createTriRLCApp(env: TriRLCEnv) {
             const seats = getSeatSessionManager().state();
             res.writeHead(200, { 'content-type': 'application/json' });
             res.end(JSON.stringify({ ok: true, agents: seats, count: seats.length, scope }));
+            return;
+          }
+
+          // TD-001（per-seat 工具视图过滤）：scope=rlocal —— R 本地域名册视图端点。
+          // 数据源=SeatSessionManager 现役名册（14 席·r- 系）；R 面席工具面名册只由
+          // 本视图输出（替代拉 TRIMC_BASE_URL M 面注册表）；m- 系他域条目不进本视图。
+          // 可选 ?seat=<seat>（查看方席名·回显 viewer）。
+          if (scope === 'rlocal') {
+            const manager = getSeatSessionManager();
+            let employeeLookup: ((agentId: string) => { displayName?: string; role?: string } | undefined) | undefined;
+            try {
+              employeeLookup = (agentId) => getContractResolver().getEmployeeInfo(agentId);
+            } catch { /* contract resolver 未初始化 → 降级仅 agent id */ }
+            const rosterAgents = buildRlocalRosterView(manager.roster(), manager.state(), employeeLookup);
+            const viewer = urlObj.searchParams.get('seat');
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: true,
+              agents: rosterAgents,
+              count: rosterAgents.length,
+              scope,
+              viewer: viewer || null,
+            }));
             return;
           }
 

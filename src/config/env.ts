@@ -107,6 +107,18 @@ export function getDaemonToken(): string {
   return process.env.TRILC_INTERNAL_TOKEN ?? '';
 }
 
+/**
+ * 本地 TriRLC daemon 基址（本地内部端点消费方用——名册视图端点等）。
+ * 显式 env TRILC_DAEMON_URL 优先；否则 TRILC_PORT（缺省 8711·与 readEnv 端口约定一致）。
+ * 替代硬编码单一根（如 http://localhost:8711）。
+ */
+export function localDaemonBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.TRILC_DAEMON_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const port = env.TRILC_PORT?.trim() || '8711';
+  return `http://127.0.0.1:${port}`;
+}
+
 function resolveFromWorkspace(): string {
   // Check env var first
   if (process.env.TRICOMPANY_SOURCE_PATH) return process.env.TRICOMPANY_SOURCE_PATH;

@@ -26,6 +26,12 @@ export interface SeatDefinition {
   /** 席级工作目录覆盖（CEO 22:47 定谳·per-seat cwd 可设置）：seats-rlocal.json 配置面
    * 可编辑；缺省走域默认根（TRILC_PROJECT_ROOT）——优先级链 def.cwd ?? 域根 ?? daemon cwd。 */
   cwd?: string;
+  /** TD-005 写面白名单（per-seat 卡片配置面·与 cwd 同族）：Write/Edit 允许写入的
+   * 路径域根；缺省 → env TRILC_SEAT_WRITE_ALLOWLIST → 未配置=fail-closed 受控拒写。 */
+  writeAllowlist?: string[];
+  /** TD-005 允许工具集（per-seat 卡片配置面）：仅注册所列工具；缺省 →
+   * env TRILC_SEAT_ALLOWED_TOOLS → 未配置=全工具照旧。 */
+  allowedTools?: string[];
 }
 
 export interface SeatRuntimeState {
@@ -457,8 +463,14 @@ export class SeatSessionManager {
     const cwd = seatDomainCwd(def);
     if (resumeId) this.migrateSeatHistory(resumeId, cwd);
     // ④(b)：cwd 域投影 + 子 env 显式钉 TRILC_PROJECT_ROOT（CLI 内部解析同值同源）+
-    // TRILC_SEAT_DOMAIN_NOTE 域认知注入（CLI 追加系统提示，CLI 不自造域事实）。
-    const childEnv = { ...process.env, TRILC_PROJECT_ROOT: cwd, TRILC_SEAT_DOMAIN_NOTE: this.domainNote(def) };
+    // TRILC_SEAT_DOMAIN_NOTE 域认知注入（CLI 追加系统提示，CLI 不自造域事实）+
+    // TRILC_SEAT_NAME 席身份（TD-005 工具面策略解析键——与 -n 同值双锚）。
+    const childEnv = {
+      ...process.env,
+      TRILC_PROJECT_ROOT: cwd,
+      TRILC_SEAT_DOMAIN_NOTE: this.domainNote(def),
+      TRILC_SEAT_NAME: def.seat,
+    };
     const child = spawn(process.execPath, args, {
       cwd,
       env: childEnv,

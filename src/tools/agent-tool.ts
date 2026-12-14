@@ -8,40 +8,57 @@
 import { register as registerTool } from '@tricompany/agent-core';
 import { spawnAgent, getBuiltInAgent, listBuiltInAgents } from '@tricompany/agent-core';
 import type { AgentDefinition, SpawnConfig } from '@tricompany/agent-core';
+import { getDaemonToken, localDaemonBaseUrl } from '../config/env.js';
 
-// ── Helper: List agents for /agents command ──
-// Fetches built-in agents from agent-core + company agents from the TriMMC
-// company endpoint (装后验收③：chat /agents 需接 company 视图——TriMMC
-// /internal/v1/agents 返回员工注册表，count 14 已实证）。
+// ── Helper: List agents for /agents command（TD-001 per-seat 工具视图过滤） ──
+// R 面席工具面名册 = R 本地域名册（14 席·r- 系）——数据源=TriRLC 侧名册视图端点
+// GET /internal/v1/agents?scope=rlocal（本地 daemon·x-internal-token 鉴权）。
+// 旧形拉 TRIMC_BASE_URL 的 M 面员工注册表（r-cos 读 m- 名册自称 m-cos 实锚）已退役。
+// 视图过滤：仅展示 r- 系席（他域/m- 系零出现）；端点不可达/401 = 显式报错回吐（禁静默）。
 export async function listAgentsForDisplay(): Promise<string> {
-  const builtIn = listBuiltInAgents().map(a => ({ name: a.name, description: a.description }));
-  let contractAgents: Array<{ name: string; description: string }> = [];
+  type RosterViewAgent = { name: string; description: string };
+  let rosterAgents: RosterViewAgent[] = [];
+  let errorNote: string | undefined;
 
   try {
-    const trimcBase = process.env.TRIMC_BASE_URL ?? 'http://127.0.0.1:8710';
-    const res = await fetch(`${trimcBase}/internal/v1/agents`);
-    const json = await res.json() as {
-      ok?: boolean;
-      agents?: Array<{ agentId?: string; name?: string; sessionId?: string }>;
-    };
-    // 兼容实际响应形状：daemon /internal/v1/agents 返回 {agents,count,scope}
-    // （无 ok 字段，曾致合同员工列表永远为空）——以 agents 数组为准，ok 仅可选兼容。
-    const agentList = parseAgentsResponse(json) as Array<{
-      agentId?: string; name?: string; sessionId?: string;
-    }>;
-    if (agentList.length > 0) {
-      contractAgents = agentList.map(a => ({
-        name: a.agentId ?? a.name ?? 'unknown',
-        description: a.name || a.agentId || 'company agent',
-      }));
+    const seatName = process.env.TRILC_SEAT_NAME?.trim();
+    const viewerQuery = seatName ? `&seat=${encodeURIComponent(seatName)}` : '';
+    const res = await fetch(`${localDaemonBaseUrl()}/internal/v1/agents?scope=rlocal${viewerQuery}`, {
+      headers: { 'x-internal-token': getDaemonToken() },
+    });
+    if (res.status === 401) {
+      errorNote = 'TriRLC 名册视图端点 401（TRILC_INTERNAL_TOKEN 缺失/不一致）';
+    } else if (!res.ok) {
+      errorNote = `TriRLC 名册视图端点 HTTP ${res.status}`;
+    } else {
+      const json = await res.json() as { ok?: boolean; agents?: unknown };
+      // 兼容响应形状：以 agents 数组为准，ok 仅可选兼容（历史病修复点）。
+      const agentList = parseAgentsResponse(json);
+      rosterAgents = agentList
+        .map((raw) => {
+          const seat = typeof raw.seat === 'string'
+            ? raw.seat
+            : (typeof raw.name === 'string' ? raw.name : '');
+          const description = typeof raw.description === 'string' && raw.description
+            ? raw.description
+            : (typeof raw.displayName === 'string' ? raw.displayName
+              : (typeof raw.agent === 'string' ? raw.agent : 'R 本地域席'));
+          return { name: seat, description };
+        })
+        // 视图过滤：R 面席名册只含 r- 系席（m- 系永不出现）。
+        .filter((a) => a.name.startsWith('r-'));
     }
-  } catch { /* company endpoint unreachable — built-in only */ }
+  } catch (err) {
+    errorNote = `TriRLC 名册视图端点不可达: ${err instanceof Error ? err.message : String(err)}`;
+  }
 
-  const all = [...builtIn, ...contractAgents];
-  if (all.length === 0) return 'No agents available.';
-
-  const header = 'Available Sub-Agents:\n';
-  const lines = all.map(a => `  • ${a.name} — ${a.description}`);
+  if (rosterAgents.length === 0) {
+    return errorNote
+      ? `R 本地域席名册不可用（${errorNote}）——名册视图端点未可达，不展示他域注册表。`
+      : 'R 本地域席名册为空。';
+  }
+  const header = `R 本地域席名册（TriRLC 名册视图·${rosterAgents.length} 席）:\n`;
+  const lines = rosterAgents.map((a) => `  • ${a.name} — ${a.description}`);
   return header + lines.join('\n');
 }
 
@@ -152,7 +169,9 @@ export function registerAgentTool(): void {
       if (!agentDef) {
         // Try contract-resolver agents loaded by the daemon (12 TriCompany employees)
         try {
-          const res = await fetch('http://localhost:8711/internal/v1/agents');
+          const res = await fetch(`${localDaemonBaseUrl()}/internal/v1/agents`, {
+            headers: { 'x-internal-token': getDaemonToken() },
+          });
           const json = await res.json() as {
             ok?: boolean;
             agents?: Array<{

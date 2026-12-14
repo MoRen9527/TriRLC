@@ -145,18 +145,20 @@ describe('FADE-005 agent-tool /agents 响应解析（parseAgentsResponse）', ()
     assert.deepEqual(parseAgentsResponse(undefined), []);
   });
 
-  it('listAgentsForDisplay：无 ok 字段的响应也必须解析出合同 agent（同病修复点）', async () => {
+  it('listAgentsForDisplay：TD-001 名册视图端点响应（无 ok 字段）解析出 R 面 r- 席', async () => {
     mock.method(globalThis, 'fetch', async () => ({
+      ok: true,
+      status: 200,
       json: async () => ({
-        agents: [{ agentId: 'ceo', name: 'CEO Chief' }],
+        agents: [{ seat: 'r-cos', agent: 'ceo-chief-of-staff', displayName: 'CEO 总助', description: 'CEO 总助 · ceo-chief-of-staff' }],
         count: 1,
-        scope: 'all',
+        scope: 'rlocal',
       }),
     }) as unknown as Response);
     try {
       const out = await listAgentsForDisplay();
-      assert.ok(out.includes('ceo'), '无 ok 字段响应必须解析出合同 agent（此前恒为空）');
-      assert.ok(out.includes('CEO Chief'));
+      assert.ok(out.includes('r-cos'), 'R 面 r- 席必须解析出（此前拉 M 面注册表恒非 r-）');
+      assert.ok(out.includes('CEO 总助'));
     } finally {
       mock.restoreAll();
     }
