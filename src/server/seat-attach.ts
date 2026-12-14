@@ -131,8 +131,19 @@ export function registerSeatAttachServer(
       try { sendJson(socket, event); } catch { cleanup(); }
     };
     const attach = () => {
-      const running = deps.manager.state().find((item) => item.seat === seat && item.status === 'running');
-      if (!running) { closeWs(4004, 'seat not running'); return; }
+      // 冷启动修(b)：席 stopped=先懒拉起再 attach（照 deliver 懒拉起同构）——冷 daemon
+      // 场景（重启后全席 stopped）attach 合法，不再 4004 必回退自起。
+      let running = deps.manager.state().find((item) => item.seat === seat && item.status === 'running');
+      if (!running) {
+        try {
+          deps.manager.ignite(seat);
+          running = deps.manager.state().find((item) => item.seat === seat && item.status === 'running');
+        } catch (error) {
+          closeWs(4004, `seat ignite failed: ${error instanceof Error ? error.message.slice(0, 60) : 'unknown'}`);
+          return;
+        }
+        if (!running) { closeWs(4004, 'seat not running after ignite'); return; }
+      }
       try {
         unsubscribe = deps.manager.subscribe(seat, emit);
         const history = deps.manager.transcript(seat, 200);

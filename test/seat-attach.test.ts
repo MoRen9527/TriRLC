@@ -226,6 +226,87 @@ test('domainNote: 席自称+本域名册+他域警示三要素齐备', () => {
   }
 });
 
+// ── 冷启动修(b)：attach WS 对 stopped 席=先 ignite 懒拉起再 attach（CEO 2026-12-15 00:08 令）──
+// 形注（如实分层）：本测=manager 层 ignite 语义白盒（伪 spawnSeat——tsx 测试环境 distDir()
+// 解析 src/cli.js 不存在，真子进程链=生产 dist 形·活体断言⑦覆盖）。
+test('attach 冷席 ignite: manager.ignite 幂等+名册外 throw+stop 后 deliver 重拉（伪 spawn 语义）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'seat-ignite-'));
+  process.env.TRILC_DATA_DIR = dir;
+  const mgr = new SeatSessionManager() as any;
+  let spawnCount = 0;
+  const fakeChild = (pid: number) => {
+    const child: any = {
+      pid, startedAtMs: Date.now(),
+      stdin: { writes: [] as string[], write(chunk: string) { this.writes.push(chunk); }, end() { child.exitCode = 0; } },
+      kill() { child.killed = true; },
+      exitCode: null, killed: false,
+    };
+    return child;
+  };
+  mgr.spawnSeat = function (def: any, resumeId?: string) {
+    spawnCount += 1;
+    const proc = { child: fakeChild(7000 + spawnCount), def, cwd: dir, sessionId: resumeId, lastAssistant: '', busyTurn: null, restarts: resumeId ? 1 : 0, turnSeq: 0 };
+    this.procs.set(def.seat, proc);
+    return proc;
+  };
+  try {
+    // 冷场景：无 procs=全席 stopped（daemon 刚重启形）
+    assert.equal(mgr.state().every((s: any) => s.status === 'stopped'), true, '冷场景全席 stopped');
+    // ignite：冷席拉起+幂等（已 running 二次调用零重拉）
+    mgr.ignite('r-cos');
+    assert.equal(spawnCount, 1, '冷席 ignite 触发一次 spawn');
+    const first = mgr.state().find((s: any) => s.seat === 'r-cos');
+    assert.equal(first.status, 'running', 'ignite 后 running');
+    mgr.ignite('r-cos');
+    assert.equal(spawnCount, 1, '幂等=已 running 零重拉');
+    assert.equal(mgr.state().find((s: any) => s.seat === 'r-cos').pid, first.pid, '同 proc 零换');
+    // 名册外=throw（attach WS 侧转 4004）
+    assert.throws(() => mgr.ignite('ghost-seat'), /seat_not_found/);
+    // stop 后 deliver=死亡 proc 检测重拉（懒重连语义·resumeId 落盘兜底不在本测面）
+    mgr.stop('r-cos');
+    assert.equal(mgr.state().find((s: any) => s.seat === 'r-cos').status, 'stopped', 'stop 后 stopped');
+    const turn = mgr.deliver('r-cos', 'probe', 300, 'daemon');
+    assert.equal(spawnCount, 2, 'deliver 经 ignite 死亡检测重拉');
+    assert.equal(mgr.state().find((s: any) => s.seat === 'r-cos').status, 'running', '重拉后 running');
+    // 伪 child 不回 result 行→走超时梯（300ms+5s 宽限）——等待结清防悬 timer
+    await turn.catch(() => { /* 超时形可 */ });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15000);
+
+test('attach WS 冷席: fake manager 状态 stopped→ignite 被调→attached 回执（WS 侧链路）', async () => {
+  const history: any[] = [];
+  let igniteCalled = 0;
+  const manager = {
+    state: () => [{ seat: 'r-cos', status: igniteCalled > 0 ? 'running' : 'stopped', sessionId: 'sid-cold' }],
+    ignite: () => { igniteCalled += 1; },
+    transcript: () => ({ sessionId: 'sid-cold', messages: history }),
+    subscribe: (_seat: string, _fn: (event: any) => void) => () => { /* unsubscribe */ },
+  };
+  const server = createServer();
+  const registration = registerSeatAttachServer(server, { manager: manager as never, getToken: () => 'fixture-token' });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const url = `ws://127.0.0.1:${address!.port}/internal/v1/seats/r-cos/attach`;
+  try {
+    const ws = new WebSocket(url);
+    const frames: any[] = [];
+    ws.onmessage = (event) => frames.push(JSON.parse(String(event.data)));
+    await new Promise<void>((resolve) => { ws.onopen = () => resolve(); });
+    ws.send(JSON.stringify({ type: 'auth', token: 'fixture-token' }));
+    const deadline = Date.now() + 3000;
+    while (frames.length < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(igniteCalled, 1, 'stopped→attach WS 触发 ignite 恰一次');
+    assert.equal(frames[0]?.type, 'attached', '冷席 attach 成功回执');
+    ws.close();
+    await new Promise((r) => setTimeout(r, 30));
+  } finally {
+    registration.closeAll();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 15000);
+
 // ── B10 四点修④(b)：历史档迁移垫片（防 cwd 换根同 sessionId 双档劈叉）──
 test('migrateSeatHistory: 旧 slug 档搬入新 slug，已有目标档零动作，无档零动作', () => {
   const { dir, mgr } = setupManager();

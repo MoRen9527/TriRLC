@@ -303,6 +303,17 @@ export class SeatSessionManager {
     return { busyTurnSeq: proc.turnSeq, busyStartedAt: proc.busyTurn.startedAt };
   }
 
+  /** 冷启动修(b)（CEO 2026-12-15 00:08 实测令）：attach 侧懒拉起——照 deliver 同构
+   * （proc 缺席/已死→spawnSeat，resumeId=内存态优先·落盘档兜底）。幂等：已 running 零动作。
+   * 名册无此席=throw seat_not_found（attach WS 侧转 4004）。 */
+  ignite(seat: string): void {
+    const def = this.roster().find((d) => d.seat === seat);
+    if (!def) throw new Error(`seat_not_found:${seat}`);
+    const existing = this.procs.get(seat);
+    if (existing && existing.child.exitCode === null && !existing.child.killed) return;
+    this.spawnSeat(def, existing?.sessionId ?? loadSessionStore()[seat]);
+  }
+
   /** ④(b) 域认知注入文案：daemon 按现役名册生成，经 spawn env 下发 CLI 追加系统提示。
    * CLI 不自行编造域事实（名册真源=本管理器 roster）。 */
   private domainNote(def: SeatDefinition): string {
@@ -481,7 +492,10 @@ export class SeatSessionManager {
         type: 'error', origin: 'system', role: 'system', sessionId: proc.sessionId,
         error: `seat ${def.seat} process exited`,
       });
-      this.procs.delete(def.seat); // 懒重连：下次 deliver 时 --resume 重拉（sessionId 已落盘·续档不丢）
+      // 归属判（冷启动修竞态补）：仅当 Map 仍持本 proc 才删——旧席迟到 exit 事件
+      // 不得误删 ignite/deliver 刚换上的新 proc（否则新席被幽灵删除=状态闪 stopped）。
+      // 懒重连语义不变：下次 deliver/attach 时 --resume 重拉（sessionId 已落盘·续档不丢）。
+      if (this.procs.get(def.seat) === proc) this.procs.delete(def.seat);
     });
     this.procs.set(def.seat, proc);
     return proc;
@@ -491,11 +505,10 @@ export class SeatSessionManager {
   async deliver(seat: string, message: string, timeoutMs = 300_000, origin: SeatOrigin = 'daemon'): Promise<{ ok: boolean; reply: string; sessionId?: string; error?: string }> {
     const def = this.roster().find((d) => d.seat === seat);
     if (!def) return { ok: false, reply: '', error: `seat_not_found:${seat}` };
-    let proc = this.procs.get(seat);
-    if (!proc || proc.child.exitCode !== null || proc.child.killed) {
-      // BN1①（T-01）：崩溃重连 resumeId=内存态优先·落盘档兜底（daemon 重启 Map 空形）
-      proc = this.spawnSeat(def, proc?.sessionId ?? loadSessionStore()[seat]);
-    }
+    // BN1①（T-01）：崩溃重连 resumeId=内存态优先·落盘档兜底——懒拉起逻辑收敛 ignite
+    // （冷启动修(b) attach 侧同构复用）
+    this.ignite(seat);
+    let proc = this.procs.get(seat)!;
     // BN1②（T-02）：单飞闸——在途轮未结清=显式拒（不排队不写 stdin；CLI 内层 busy 拒
     // 是第一道防线·此处管理器层拒=第二道·双层）。并发第二请求即回 seat_busy。
     if (proc.busyTurn) {

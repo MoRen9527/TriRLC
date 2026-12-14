@@ -751,10 +751,20 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   // 此处 acp 经 early return 窄化必为 false/undefined, Boolean() 防 TS2367 且
   // 对未来路径变更保持防御)
   // Step 6: --agent 优先 attach daemon 常驻席；发现/鉴权/WS 任一失败=现有自起形优雅降级。
+  // 附笔（CEO 令·禁静默换形）：预检失败回退自起=显式 stderr 载原因；成功=显式 stderr 载席名。
   let daemonAttach: import('./cli/daemon-attach.js').DaemonAttachOptions | undefined;
   if (agent && !resume) {
     const { discoverDaemonAttach } = await import('./cli/daemon-attach.js');
-    daemonAttach = await discoverDaemonAttach({ port, agent, token: getDaemonToken() }) ?? undefined;
+    let fallbackDetail = '';
+    daemonAttach = await discoverDaemonAttach({
+      port, agent, token: getDaemonToken(),
+      onFallback: (reason, detail) => { fallbackDetail = detail ? `${reason}（${detail}）` : reason; },
+    }) ?? undefined;
+    if (daemonAttach) {
+      console.error(`[trirlc] attach 常驻席=${daemonAttach.seat}（daemon 持有·WS 预检通过）`);
+    } else {
+      console.error(`[trirlc] attach 预检失败已回退自起（常驻席不受影响）——原因=${fallbackDetail || '未知'}`);
+    }
   }
   await startChatTui(agent, notificationMessages, resumeOpts, Boolean(acp), undefined, daemonAttach);
 }
