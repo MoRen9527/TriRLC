@@ -27,6 +27,7 @@ import { isPlanModeActive, PLAN_MODE_WHITELIST } from '../tools/plan-mode.js';
 import { validateMessage, type GuardResult } from '@tricompany/agent-core';
 import { listAgents as listClaudeAgents, sendMessage as sendClaudeMessage } from '../orchestration/session-bridge.js';
 import { getSeatSessionManager } from '../orchestration/seat-sessions.js';
+import { registerSeatAttachServer } from './seat-attach.js';
 import type { Message, ToolDefinition, UsageSummary } from 'trimodel';
 import { createModelClient } from 'trimodel';
 import { createEventQueue } from '../event-queue/index.js';
@@ -2518,6 +2519,70 @@ export function createTriRLCApp(env: TriRLCEnv) {
               created_at: m.createdAt,
             })),
           }));
+          return;
+        }
+
+        // ── 常驻席 attach：HTTP 历史/输入面（WS 订阅面由 upgrade 适配注册）──
+        // daemon 始终唯一持有会话；TUI deliver 仅改 origin，仍复用 SeatSessionManager 单飞闸。
+        const seatAttachHttpMatch = req.url?.match(/^\/internal\/v1\/seats\/([^/]+)\/(history|deliver|attach)(?:\?.*)?$/);
+        if (seatAttachHttpMatch) {
+          const seat = decodeURIComponent(seatAttachHttpMatch[1]!);
+          const action = seatAttachHttpMatch[2];
+          const manager = getSeatSessionManager();
+          if (!manager.roster().some((item) => item.seat === seat)) {
+            res.writeHead(404, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'seat_not_found', seat }));
+            return;
+          }
+          if (action === 'attach' && req.method === 'GET') {
+            res.writeHead(426, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'websocket_upgrade_required' }));
+            return;
+          }
+          if (action === 'history' && req.method === 'GET') {
+            const running = manager.state().find((item) => item.seat === seat && item.status === 'running');
+            if (!running) {
+              res.writeHead(404, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'seat_not_running', seat }));
+              return;
+            }
+            const limit = Number(new URL(req.url ?? '/', 'http://localhost').searchParams.get('limit') ?? 200);
+            const history = manager.transcript(seat, Number.isFinite(limit) ? limit : 200);
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, seat, status: running.status, ...history }));
+            return;
+          }
+          if (action === 'deliver' && req.method === 'POST') {
+            try {
+              const chunks: Buffer[] = [];
+              for await (const chunk of req) chunks.push(chunk as Buffer);
+              const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}') as { message?: unknown; timeoutMs?: unknown };
+              if (typeof body.message !== 'string' || !body.message.trim()) {
+                res.writeHead(400, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'message_required' }));
+                return;
+              }
+              const timeoutMs = typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs)
+                ? Math.min(Math.max(body.timeoutMs, 30_000), 600_000)
+                : 300_000;
+              const result = await manager.deliver(seat, body.message.trim(), timeoutMs, 'tui');
+              const busy = result.error === `seat_busy:${seat}`;
+              res.writeHead(result.ok ? 200 : busy ? 409 : 502, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({
+                ok: result.ok,
+                ...(result.ok ? { reply: result.reply } : {}),
+                error: busy ? 'seat_busy' : result.error,
+                seat,
+                sessionId: result.sessionId,
+              }));
+            } catch (error) {
+              res.writeHead(400, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+            }
+            return;
+          }
+          res.writeHead(405, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'method_not_allowed' }));
           return;
         }
 
@@ -5016,6 +5081,12 @@ export function createTriRLCApp(env: TriRLCEnv) {
         // ── 404 ──
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'not_found' }));
+      });
+
+      // 常驻席 attach WS：独立 upgrade 窄面，token 与 X-Internal-Token 同源；不影响 HTTP 路由。
+      registerSeatAttachServer(server!, {
+        manager: getSeatSessionManager(),
+        getToken: () => getDaemonToken(),
       });
 
       // ── Init Chain：启动 load（断点续跑）+ uninitialized 自动转 selfcheck ──

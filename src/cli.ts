@@ -750,7 +750,13 @@ async function cmdChat(port: number, agent?: string, resume?: string, permission
   // Step 6: start TUI (提炼面 D' 段 2 —— daemon 面尾部与 --acp early 面共享;
   // 此处 acp 经 early return 窄化必为 false/undefined, Boolean() 防 TS2367 且
   // 对未来路径变更保持防御)
-  await startChatTui(agent, notificationMessages, resumeOpts, Boolean(acp));
+  // Step 6: --agent 优先 attach daemon 常驻席；发现/鉴权/WS 任一失败=现有自起形优雅降级。
+  let daemonAttach: import('./cli/daemon-attach.js').DaemonAttachOptions | undefined;
+  if (agent && !resume) {
+    const { discoverDaemonAttach } = await import('./cli/daemon-attach.js');
+    daemonAttach = await discoverDaemonAttach({ port, agent, token: getDaemonToken() }) ?? undefined;
+  }
+  await startChatTui(agent, notificationMessages, resumeOpts, Boolean(acp), undefined, daemonAttach);
 }
 
 /** TUI 启动段提炼 (D' 段 2 观察项收口): cmdChat 尾部与 --acp early 面共享;
@@ -761,6 +767,7 @@ async function startChatTui(
   resumeOpts: { sessionId?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }>; systemPrompt?: string } | undefined,
   acp: boolean,
   bodRelay?: { url: string; token?: string },
+  daemonAttach?: import('./cli/daemon-attach.js').DaemonAttachOptions,
 ): Promise<void> {
   if (agent) console.log(`[trirlc] agent: ${agent}`);
   try {
@@ -778,7 +785,9 @@ async function startChatTui(
       : bodRelay
         // W1-3: --bod → useAcpSession bodMode（WebSocketTransport·bodRelay 透传）
         ? { ...opts, backend: 'bod' as const, bodRelay }
-        : opts;
+        : daemonAttach
+          ? { ...opts, backend: 'daemon-attach' as const, daemonAttach }
+          : opts;
     const root = await startTUI(startOpts, { current: null });
     await root.waitUntilExit();
       // 2026-08-16 CEO UX：/exit 花屏——退出时 ANSI 清屏 + 光标复位（Ink 残留边框清理）

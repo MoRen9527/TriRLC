@@ -17,6 +17,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
+import { SessionHistoryStore } from '@tricompany/agent-core';
 
 export interface SeatDefinition {
   seat: string;
@@ -36,11 +37,31 @@ export interface SeatRuntimeState {
   lastError?: string;
 }
 
+/** attach 消息来源：daemon=holder/TOS 投递；tui=本 TUI；system=席回复/系统事件。 */
+export type SeatOrigin = 'daemon' | 'tui' | 'system';
+export interface SeatStreamEvent {
+  id: string;
+  type: 'message' | 'session' | 'turn_end' | 'error';
+  seat: string;
+  at: string;
+  origin: SeatOrigin;
+  sessionId?: string;
+  role?: 'user' | 'assistant' | 'system';
+  content?: string;
+  /** 席回复对应的输入来源；TUI 用以区分「回 holder」与「回我」。 */
+  replyTo?: 'daemon' | 'tui';
+  turnId?: string;
+  ok?: boolean;
+  error?: string;
+}
+export type SeatEventListener = (event: SeatStreamEvent) => void;
+
 // B4·BN1（T-03 系防串轮/T-02 单飞）：waiter 绑定本轮形——任一时刻至多一轮 in-flight
 // （busyTurn），waiter 持 turnId 且回复只 resolve 本轮 waiter（广播形退役=串轮结构性消除；
 // CLI 内层 busy 拒已是第一道防线·管理器层单飞闸=第二道）。
 export interface TurnWaiter {
   turnId: string;
+  origin?: SeatOrigin;
   resolve: (r: { ok: boolean; reply: string; sessionId?: string; error?: string }) => void;
   timer: NodeJS.Timeout;
   graceTimer?: NodeJS.Timeout;
@@ -50,8 +71,10 @@ export interface TurnWaiter {
 interface SeatProc {
   child: ChildProcessWithoutNullStreams;
   def: SeatDefinition;
+  cwd: string;
   sessionId?: string;
   lastAssistant: string;
+  lastReplyAt?: string;
   busyTurn: TurnWaiter | null;
   restarts: number;
   lastError?: string;
@@ -128,10 +151,95 @@ function loadRoster(): SeatDefinition[] {
 export class SeatSessionManager {
   private procs = new Map<string, SeatProc>();
   private rosterCache: SeatDefinition[] | null = null;
+  private subscribers = new Map<string, Set<SeatEventListener>>();
 
   roster(): SeatDefinition[] {
     if (!this.rosterCache) this.rosterCache = loadRoster();
     return this.rosterCache;
+  }
+
+  /** attach 订阅：listener 异常隔离，取消订阅只断前端绝不影响 daemon 持有进程。 */
+  subscribe(seat: string, listener: SeatEventListener): () => void {
+    if (!this.roster().some((d) => d.seat === seat)) throw new Error(`seat_not_found:${seat}`);
+    const set = this.subscribers.get(seat) ?? new Set<SeatEventListener>();
+    set.add(listener);
+    this.subscribers.set(seat, set);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) this.subscribers.delete(seat);
+    };
+  }
+
+  private emitSeatEvent(seat: string, input: Omit<SeatStreamEvent, 'id' | 'seat' | 'at'>): SeatStreamEvent {
+    const event: SeatStreamEvent = { ...input, id: randomUUID(), seat, at: new Date().toISOString() };
+    // origin sidecar 只补「谁发起/回谁」元数据；会话正本仍在 agent-core transcript。
+    if (event.type === 'message' && event.sessionId) {
+      try {
+        const dir = join(dataDir(), 'daemon');
+        mkdirSync(dir, { recursive: true });
+        appendFileSync(join(dir, `seat-${seat}-attach.jsonl`), JSON.stringify(event) + '\n', 'utf-8');
+      } catch { /* 元数据落盘失败不阻断常驻席 */ }
+    }
+    for (const listener of this.subscribers.get(seat) ?? []) {
+      try { listener(event); } catch { /* 单个前端断开不得影响其他订阅者/席进程 */ }
+    }
+    return event;
+  }
+
+  /** attach 历史：agent-core transcript 为正本，origin sidecar 按 role+content 顺序叠加。 */
+  transcript(seat: string, limit = 200): { sessionId?: string; messages: SeatStreamEvent[] } {
+    const proc = this.procs.get(seat);
+    const sessionId = proc?.sessionId ?? loadSessionStore()[seat];
+    if (!sessionId) return { sessionId, messages: [] };
+    const cwd = proc?.cwd ?? process.env.TRILC_PROJECT_ROOT ?? process.cwd();
+    const originEvents: SeatStreamEvent[] = [];
+    try {
+      const raw = readFileSync(join(dataDir(), 'daemon', `seat-${seat}-attach.jsonl`), 'utf-8');
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const event = JSON.parse(line) as SeatStreamEvent;
+          if (event.type === 'message' && event.sessionId === sessionId) originEvents.push(event);
+        } catch { /* 容忍撕裂尾行/旧坏行，继续其他元数据 */ }
+      }
+    } catch { /* 无 sidecar=旧会话，走 canonical 默认来源 */ }
+    let canonical: Array<{ role: string; content: string }> = [];
+    try {
+      const store = new SessionHistoryStore(join(dataDir(), 'projects'), 'trirlc-0.9.1');
+      canonical = store.load(sessionId, cwd).messages
+        .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+        .map((m) => ({ role: m.role, content: m.content }));
+    } catch { /* transcript 不可读时退化 sidecar */ }
+    const bounded = Math.max(1, Math.min(500, Math.floor(limit) || 200));
+    if (canonical.length === 0) return { sessionId, messages: originEvents.slice(-bounded) };
+    let originCursor = 0;
+    const takeOrigin = (role: string, content: string): SeatStreamEvent | undefined => {
+      for (let i = originCursor; i < originEvents.length; i++) {
+        const candidate = originEvents[i]!;
+        if (candidate.role === role && candidate.content === content) {
+          originCursor = i + 1;
+          return candidate;
+        }
+      }
+      return undefined;
+    };
+    const messages = canonical.map((message, index) => {
+      const role = message.role as 'user' | 'assistant';
+      const matched = takeOrigin(role, message.content);
+      if (matched) return { ...matched, content: message.content };
+      return {
+        id: `history-${sessionId}-${index}`,
+        type: 'message' as const,
+        seat,
+        at: '',
+        origin: role === 'user' ? 'daemon' as const : 'system' as const,
+        role,
+        content: message.content,
+        sessionId,
+        ...(role === 'assistant' ? { replyTo: 'daemon' as const } : {}),
+      };
+    });
+    return { sessionId, messages: messages.slice(-bounded) };
   }
 
   state(): SeatRuntimeState[] {
@@ -147,11 +255,64 @@ export class SeatSessionManager {
         pid: p.child.pid,
         sessionId: p.sessionId,
         startedAt: new Date((p.child as unknown as { startedAtMs?: number }).startedAtMs ?? Date.now()).toISOString(),
-        lastReplyAt: undefined,
+        lastReplyAt: p.lastReplyAt,
         restarts: p.restarts,
         lastError: p.lastError,
       };
     });
+  }
+
+  private handleProtocolLine(def: SeatDefinition, proc: SeatProc, line: string): void {
+    const t = line.trim();
+    if (!t) return;
+    // 协议行落 seat 日志（与 stderr 同卷·可见跟窗/诊断面消费）
+    try {
+      const logDir = join(dataDir(), 'daemon');
+      mkdirSync(logDir, { recursive: true });
+      appendFileSync(join(logDir, `seat-${def.seat}.log`), `[proto] ${t}\n`, { encoding: 'utf-8' });
+    } catch { /* 日志面零阻断 */ }
+    let obj: Record<string, unknown> | null = null;
+    try { obj = JSON.parse(t) as Record<string, unknown>; } catch { return; } // 非 JSON 噪声容忍跳过
+    if (!obj) return;
+    if (obj.type === 'system' && obj.subtype === 'init' && typeof obj.session_id === 'string') {
+      proc.sessionId = obj.session_id;
+      persistSessionId(def.seat, obj.session_id); // BN1①：sessionId 落盘续档
+      this.emitSeatEvent(def.seat, { type: 'session', origin: 'system', role: 'system', sessionId: obj.session_id });
+      return;
+    }
+    if (obj.type === 'assistant') {
+      const msg = obj.message as { content?: unknown } | undefined;
+      const text = typeof msg?.content === 'string' ? msg.content : '';
+      if (text.trim()) {
+        proc.lastAssistant = text;
+        const replyTo = proc.busyTurn?.origin === 'tui' ? 'tui' as const : 'daemon' as const;
+        this.emitSeatEvent(def.seat, {
+          type: 'message', origin: 'system', role: 'assistant', content: text,
+          sessionId: proc.sessionId, replyTo, turnId: proc.busyTurn?.turnId,
+        });
+      }
+      return;
+    }
+    if (obj.type === 'result') {
+      const reply = typeof obj.result === 'string' ? obj.result : proc.lastAssistant;
+      const isError = obj.is_error === true;
+      const errDetail = (typeof obj.error === 'string' && obj.error) || (isError ? proc.lastError : undefined);
+      const replyTo = proc.busyTurn?.origin === 'tui' ? 'tui' as const : 'daemon' as const;
+      const turnId = proc.busyTurn?.turnId;
+      if (!proc.lastAssistant.trim() && reply.trim()) {
+        this.emitSeatEvent(def.seat, {
+          type: 'message', origin: 'system', role: 'assistant', content: reply,
+          sessionId: proc.sessionId, replyTo, turnId,
+        });
+      }
+      proc.lastReplyAt = new Date().toISOString();
+      this.emitSeatEvent(def.seat, {
+        type: 'turn_end', origin: 'system', role: 'system', ok: !isError,
+        sessionId: proc.sessionId, replyTo, turnId,
+        ...(isError ? { error: errDetail ?? reply ?? 'turn failed' } : {}),
+      });
+      settleTurn(proc, { ok: !isError, reply, sessionId: proc.sessionId, error: isError ? (errDetail ?? reply ?? 'turn failed') : undefined });
+    }
   }
 
   private spawnSeat(def: SeatDefinition, resumeId?: string): SeatProc {
@@ -164,13 +325,14 @@ export class SeatSessionManager {
     ];
     if (def.model) args.push('--model', def.model);
     if (resumeId) args.push('--resume', resumeId); // 非 fork=续写原盘档
+    const cwd = process.env.TRILC_PROJECT_ROOT ?? process.cwd();
     const child = spawn(process.execPath, args, {
-      cwd: process.env.TRILC_PROJECT_ROOT ?? process.cwd(),
+      cwd,
       env: process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     }) as ChildProcessWithoutNullStreams;
-    const proc: SeatProc = { child, def, sessionId: resumeId, lastAssistant: '', busyTurn: null, restarts: resumeId ? 1 : 0 };
+    const proc: SeatProc = { child, def, cwd, sessionId: resumeId, lastAssistant: '', busyTurn: null, restarts: resumeId ? 1 : 0 };
     (child as unknown as { startedAtMs?: number }).startedAtMs = Date.now();
     try {
       const logDir = join(dataDir(), 'daemon');
@@ -178,37 +340,7 @@ export class SeatSessionManager {
       appendFileSync(join(logDir, `seat-${def.seat}.log`), `[lifecycle] spawn pid=${child.pid} resume=${resumeId ?? '(new)'} at ${new Date().toISOString()}\n`, { encoding: 'utf-8' });
     } catch { /* 日志面零阻断 */ }
     const rl = createInterface({ input: child.stdout, terminal: false });
-    rl.on('line', (line) => {
-      const t = line.trim();
-      if (!t) return;
-      // 协议行落 seat 日志（与 stderr 同卷·可见跟窗/诊断面消费）
-      try {
-        const logDir = join(dataDir(), 'daemon');
-        mkdirSync(logDir, { recursive: true });
-        appendFileSync(join(logDir, `seat-${def.seat}.log`), `[proto] ${t}\n`, { encoding: 'utf-8' });
-      } catch { /* 日志面零阻断 */ }
-      let obj: Record<string, unknown> | null = null;
-      try { obj = JSON.parse(t) as Record<string, unknown>; } catch { return; } // 非 JSON 噪声容忍跳过
-      if (!obj) return;
-      if (obj.type === 'system' && obj.subtype === 'init' && typeof obj.session_id === 'string') {
-        proc.sessionId = obj.session_id;
-        persistSessionId(def.seat, obj.session_id); // BN1①：sessionId 落盘续档
-        return;
-      }
-      if (obj.type === 'assistant') {
-        const msg = obj.message as { content?: unknown } | undefined;
-        const text = typeof msg?.content === 'string' ? msg.content : '';
-        if (text.trim()) proc.lastAssistant = text;
-        return;
-      }
-      if (obj.type === 'result') {
-        const reply = typeof obj.result === 'string' ? obj.result : proc.lastAssistant;
-        const isError = obj.is_error === true;
-        const errDetail = (typeof obj.error === 'string' && obj.error) || (isError ? proc.lastError : undefined);
-        settleTurn(proc, { ok: !isError, reply, sessionId: proc.sessionId, error: isError ? (errDetail ?? reply ?? 'turn failed') : undefined });
-        return;
-      }
-    });
+    rl.on('line', (line) => this.handleProtocolLine(def, proc, line));
     child.stderr.on('data', (buf: Buffer) => {
       proc.lastError = ((proc.lastError ?? '') + buf.toString('utf-8')).slice(-8192);
       try {
@@ -223,6 +355,10 @@ export class SeatSessionManager {
         appendFileSync(join(logDir, `seat-${def.seat}.log`), `[lifecycle] exit at ${new Date().toISOString()}\n`, { encoding: 'utf-8' });
       } catch { /* 日志面零阻断 */ }
       settleTurn(proc, { ok: false, reply: '', sessionId: proc.sessionId, error: `seat ${def.seat} process exited` });
+      this.emitSeatEvent(def.seat, {
+        type: 'error', origin: 'system', role: 'system', sessionId: proc.sessionId,
+        error: `seat ${def.seat} process exited`,
+      });
       this.procs.delete(def.seat); // 懒重连：下次 deliver 时 --resume 重拉（sessionId 已落盘·续档不丢）
     });
     this.procs.set(def.seat, proc);
@@ -230,7 +366,7 @@ export class SeatSessionManager {
   }
 
   /** 投递一回合（懒拉起·单飞闸·超时 interrupt→kill 梯）。 */
-  async deliver(seat: string, message: string, timeoutMs = 300_000): Promise<{ ok: boolean; reply: string; sessionId?: string; error?: string }> {
+  async deliver(seat: string, message: string, timeoutMs = 300_000, origin: SeatOrigin = 'daemon'): Promise<{ ok: boolean; reply: string; sessionId?: string; error?: string }> {
     const def = this.roster().find((d) => d.seat === seat);
     if (!def) return { ok: false, reply: '', error: `seat_not_found:${seat}` };
     let proc = this.procs.get(seat);
@@ -243,6 +379,7 @@ export class SeatSessionManager {
     if (proc.busyTurn) {
       return { ok: false, reply: '', sessionId: proc.sessionId, error: `seat_busy:${seat}` };
     }
+    proc.lastAssistant = '';
     const turnId = randomUUID();
     const envelope = JSON.stringify({
       type: 'user',
@@ -251,10 +388,14 @@ export class SeatSessionManager {
       parent_tool_use_id: null,
     }) + '\n';
     return await new Promise((resolve) => {
-      const waiter: TurnWaiter = { turnId, resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
+      const waiter: TurnWaiter = { turnId, origin, resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
       waiter.timer = setTimeout(() => onTurnTimeout(proc!, waiter, timeoutMs), timeoutMs);
       proc.busyTurn = waiter; // BN1③（T-03）：本轮唯一绑定
       proc.child.stdin.write(envelope);
+      this.emitSeatEvent(seat, {
+        type: 'message', origin, role: 'user', content: message,
+        sessionId: proc.sessionId, turnId,
+      });
     });
   }
 
