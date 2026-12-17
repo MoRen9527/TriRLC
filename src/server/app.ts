@@ -128,6 +128,9 @@ import { startPowerFollower } from '../power-follower.js';
 import { createUpdateCheckHandler, startUpdateCheckLoop } from '../update/update-check.js';
 // FADE-ASSESS-005 分身门禁：AgentTool 合同员工 spawn 前置校验 roster.active。
 import { setRosterGate, setOnSpawnGateDenied } from '../tools/agent-tool.js';
+// ── DEM-041 批 1·会话 jsonl 真源双写面（gate env 控·off=旁路）──
+import { SessionJsonlWriter, projectSlugFromCwd, resolveDualWriteGate } from '../session-jsonl/writer.js';
+import { makeDualSink } from '../session-jsonl/dual-sink.js';
 
 // Cached roster of available sub-agents (built at daemon startup, injected
 // into system prompts so the model knows by name which agents it can invoke
@@ -1557,12 +1560,26 @@ export function createTriRLCApp(env: TriRLCEnv) {
     } catch { /* no file yet */ }
   })();
 
+  // ── DEM-041 批 1·会话 jsonl 真源双写面（gate env 控·off=旁路零行为回滚通道）──
+  const dem041Gate = resolveDualWriteGate();
+  const dem041Jsonl = dem041Gate.enabled
+    ? new SessionJsonlWriter({ root: join(env.dataDir, 'session-logs'), slug: projectSlugFromCwd(env.cwd) })
+    : null;
+  const dem041Sink = makeDualSink(
+    {
+      createSession(s: any) { sessionStore.createSession(s); },
+      saveMessages(id: string, msgs: any) { sessionStore.saveMessages(id, msgs); },
+      updateSessionStatus(id: string, status: any) { sessionStore.updateSessionStatus(id, status); },
+    },
+    dem041Jsonl,
+  );
+
   // ── Heartbeat Runner ──
   const heartbeatRunner: TriRLCHeartbeatRunner = createHeartbeatRunner({
     sessionStore: {
-      createSession(s) { sessionStore.createSession(s); },
-      saveMessages(id, msgs) { sessionStore.saveMessages(id, msgs as any); },
-      updateSessionStatus(id, status) { sessionStore.updateSessionStatus(id, status); },
+      createSession(s) { dem041Sink.createSession(s); },
+      saveMessages(id, msgs) { dem041Sink.saveMessages(id, msgs as any); },
+      updateSessionStatus(id, status) { dem041Sink.updateSessionStatus(id, status); },
     },
     cwd: env.cwd,
   });
@@ -1596,9 +1613,9 @@ export function createTriRLCApp(env: TriRLCEnv) {
   const cronEngine: MinimalCronEngine = createMinimalCronEngine({
     dataDir: env.dataDir,
     sessionStore: {
-      createSession(s) { sessionStore.createSession(s); },
-      saveMessages(id, msgs) { sessionStore.saveMessages(id, msgs as any); },
-      updateSessionStatus(id, status) { sessionStore.updateSessionStatus(id, status); },
+      createSession(s) { dem041Sink.createSession(s); },
+      saveMessages(id, msgs) { dem041Sink.saveMessages(id, msgs as any); },
+      updateSessionStatus(id, status) { dem041Sink.updateSessionStatus(id, status); },
     },
     cwd: env.cwd,
     onJobTrigger(job) {
