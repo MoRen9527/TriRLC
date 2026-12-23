@@ -114,9 +114,11 @@ export function registerShellExecTool(opts: ShellExecOptions): void {
       if (!command) return JSON.stringify({ error: 'command is required' });
 
       // ── TD-005 seat 写面闸（间接写面通道·fail-closed）：席位工具面激活时生效 ──
+      // R0（DEM-055 增补二十七）：传 command 供 read 类只读判定（writeAllowlist 含
+      // 'read' 值时纯探针命令免闸·非默认放行）
       const seatPolicy = getActiveSeatPolicy();
       if (seatPolicy) {
-        const denied = checkSeatShellExec(seatPolicy);
+        const denied = checkSeatShellExec(seatPolicy, command);
         if (denied) return JSON.stringify(denied);
       }
 

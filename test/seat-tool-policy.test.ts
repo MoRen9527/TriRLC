@@ -415,3 +415,76 @@ describe('TD-023 域认知重声明（每回合硬钉）', () => {
     assert.ok(buildDomainRedeclaration(null, '域认知段').includes('域认知段'));
   });
 });
+
+// ── R0 read 类（DEM-055 增补二十七·CTO 给形「read 类新增·非默认放行」）──
+// 验收锚：writeAllowlist 配 'read' 后 ls/cat 通·写面仍拒·未配维持全拒。
+import { isReadonlyShellCommand, writeAllowlistHasReadClass } from '../src/orchestration/seat-policy.js';
+
+function readClassPolicy(writeAllowlist: string[], allowedTools: string[] | null = null): SeatPolicy {
+  return {
+    seat: 'r-cos',
+    write: { configured: writeAllowlist.length > 0, allowedRoots: writeAllowlist, source: 'card' },
+    tools: { allowedTools, source: allowedTools ? 'card' : 'none' },
+  };
+}
+
+describe('R0 read 类 — writeAllowlist "read" 值形（非默认放行）', () => {
+  it('配 read 后：ls/cat/env 等纯探针命令放行', () => {
+    const p = readClassPolicy(['read']);
+    assert.equal(writeAllowlistHasReadClass(p), true);
+    assert.equal(checkSeatShellExec(p, 'ls'), null);
+    assert.equal(checkSeatShellExec(p, 'ls -la /some/dir'), null);
+    assert.equal(checkSeatShellExec(p, 'cat somefile.txt'), null);
+    assert.equal(checkSeatShellExec(p, 'env'), null);
+    assert.equal(checkSeatShellExec(p, 'Get-ChildItem .'), null);   // 大小写不敏感·路径前缀剥除
+    assert.equal(checkSeatShellExec(p, 'C:\\Windows\\system32\\where.exe git'), null); // 全路径剥除
+  });
+
+  it('配 read 后：写面命令仍拒（重定向/管道/串联/命令替换/解释器/写命令）', () => {
+    const p = readClassPolicy(['read']);
+    assert.notEqual(checkSeatShellExec(p, 'echo x > out.txt'), null);      // 重定向
+    assert.notEqual(checkSeatShellExec(p, 'ls | sort'), null);             // 管道
+    assert.notEqual(checkSeatShellExec(p, 'ls; del f'), null);             // 串联
+    assert.notEqual(checkSeatShellExec(p, 'cat f && rm f'), null);         // &&
+    assert.notEqual(checkSeatShellExec(p, 'echo $(rm -rf x)'), null);      // 命令替换
+    assert.notEqual(checkSeatShellExec(p, 'node -e "1"'), null);           // 解释器（非只读类）
+    assert.notEqual(checkSeatShellExec(p, 'del f'), null);                 // 写命令（非枚举）
+    assert.notEqual(checkSeatShellExec(p, 'git push'), null);              // 具写面能力（非枚举）
+    assert.notEqual(checkSeatShellExec(p), null, '未传 command=read 配置下无法判只读→保守拒（第二闸）');
+  });
+
+  it('配 read 后：Write/Edit 写面仍拒（roots 空 → configured-empty 拒）', () => {
+    const p = readClassPolicy(['read']);
+    const deny = checkSeatWritePath('D:\\some\\file.txt', 'D:\\', p, 'Write');
+    assert.notEqual(deny, null);
+    assert.equal((deny as { code: string }).code, 'seat_write_allowlist_empty');
+  });
+
+  it('混合配置：["read", 真实路径] → 只读 shell 通 + 白名单内 Write 通 + 白名单外拒', () => {
+    const p = readClassPolicy(['read', 'D:\\data']);
+    assert.equal(checkSeatShellExec(p, 'ls'), null);
+    assert.equal(checkSeatWritePath('D:\\data\\x.txt', 'D:\\', p, 'Write'), null);
+    assert.notEqual(checkSeatWritePath('D:\\other\\x.txt', 'D:\\', p, 'Write'), null);
+  });
+
+  it('未配 read：ls/cat 维持全拒（非默认放行·fail-closed 不变）', () => {
+    const unconfigured = readClassPolicy([]);
+    assert.equal(unconfigured.write.configured, false);
+    assert.equal(writeAllowlistHasReadClass(unconfigured), false);
+    assert.notEqual(checkSeatShellExec(unconfigured, 'ls'), null);
+    assert.notEqual(checkSeatShellExec(unconfigured, 'cat f'), null);
+
+    const pathOnly = readClassPolicy(['D:\\data']);
+    assert.equal(writeAllowlistHasReadClass(pathOnly), false);
+    assert.notEqual(checkSeatShellExec(pathOnly, 'ls'), null);
+  });
+
+  it('isReadonlyShellCommand 纯函数边界：空串/大小写/路径前缀/写标记', () => {
+    assert.equal(isReadonlyShellCommand(''), false);
+    assert.equal(isReadonlyShellCommand('   '), false);
+    assert.equal(isReadonlyShellCommand('LS'), true);
+    assert.equal(isReadonlyShellCommand('/usr/bin/cat f'), true);
+    assert.equal(isReadonlyShellCommand('ls\nrm -rf /'), false);  // 换行串联
+    assert.equal(isReadonlyShellCommand('cat `id`'), false);      // 命令替换
+  });
+});

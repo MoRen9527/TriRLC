@@ -208,7 +208,11 @@ export function checkSeatWritePath(
       target: targetPath,
     };
   }
-  const roots = policy.write.allowedRoots.map((root) => resolve(cwd, root));
+  // R0：'read' 类特殊值不属路径域——从 roots 剔除（writeAllowlist=['read'] → roots 空
+  // → Write/Edit 维持 configured-empty 拒 = 验收锚「写面仍拒」）
+  const roots = policy.write.allowedRoots
+    .filter((root) => root.trim().toLowerCase() !== 'read')
+    .map((root) => resolve(cwd, root));
   if (roots.length === 0) {
     return {
       error: `seat_write_denied: ${tool} 受控拒写——本席写面白名单为空（configured-empty·零允许路径）。seat=${policy.seat ?? '(unnamed-seat)'} target=${targetPath}。`,
@@ -231,14 +235,22 @@ export function checkSeatWritePath(
 
 /**
  * seat shell_exec 闸（间接写面通道·fail-closed）：
+ *   - R0 read 类（DEM-055 增补二十七·CTO 给形 2026-12-24「read 类新增·非默认放行」）：
+ *     writeAllowlist 显式含 'read' 值 = 启用只读命令类放行（纯探针 ls/cat/env… 且无写面
+ *     标记）——**非默认放行**：未配 'read' 维持全拒（fail-closed 哲学不变）。
+ *     验收锚=配 read 后 ls/cat 通·写面（Write/Edit 与非只读 shell）仍拒。
  *   - 写面白名单未配置 → 拒（无法保证命令不写盘）
  *   - 白名单已配置但 allowedTools 未显式列入 shell_exec → 拒（间接写面须显式授权）
  * 返回 null=放行；返回对象=显式拒绝载荷。
  */
-export function checkSeatShellExec(policy: SeatPolicy): Record<string, unknown> | null {
+export function checkSeatShellExec(policy: SeatPolicy, command?: string): Record<string, unknown> | null {
+  // R0 read 类先判：显式配置 + 命令只读判定双条件（缺一即落回 fail-closed 链）
+  if (command !== undefined && writeAllowlistHasReadClass(policy) && isReadonlyShellCommand(command)) {
+    return null;
+  }
   if (!policy.write.configured) {
     return {
-      error: `seat_write_denied: shell_exec 受控拒绝——本席写面白名单未配置（fail-closed）。shell_exec 可经命令间接写入任意路径，写面未配置时一并受控拒绝。seat=${policy.seat ?? '(unnamed-seat)'}。配置面：seats-rlocal.json 席条目 writeAllowlist + allowedTools 显式列入 shell_exec（或 env TRILC_SEAT_WRITE_ALLOWLIST + TRILC_SEAT_ALLOWED_TOOLS）。`,
+      error: `seat_write_denied: shell_exec 受控拒绝——本席写面白名单未配置（fail-closed）。shell_exec 可经命令间接写入任意路径，写面未配置时一并受控拒绝。seat=${policy.seat ?? '(unnamed-seat)'}。配置面：seats-rlocal.json 席条目 writeAllowlist（可含 "read" 值启用只读命令类放行——ls/cat 等纯探针）+ allowedTools 显式列入 shell_exec（或 env TRILC_SEAT_WRITE_ALLOWLIST + TRILC_SEAT_ALLOWED_TOOLS）。`,
       code: 'seat_write_whitelist_unconfigured',
       seat: policy.seat,
       tool: 'shell_exec',
@@ -247,11 +259,37 @@ export function checkSeatShellExec(policy: SeatPolicy): Record<string, unknown> 
   const allowedTools = policy.tools.allowedTools;
   if (!allowedTools || !allowedTools.includes('shell_exec')) {
     return {
-      error: `seat_shell_exec_denied: shell_exec 属间接写面通道——须在 allowedTools 显式列入 shell_exec 才放行（seat=${policy.seat ?? '(unnamed-seat)'}）。`,
+      error: `seat_shell_exec_denied: shell_exec 属间接写面通道——须在 allowedTools 显式列入 shell_exec 才放行（seat=${policy.seat ?? '(unnamed-seat)'}；writeAllowlist 含 "read" 值时仅只读命令类免此闸）。`,
       code: 'seat_shell_exec_not_whitelisted',
       seat: policy.seat,
       tool: 'shell_exec',
     };
   }
   return null;
+}
+
+// ── R0 read 类（DEM-055 增补二十七·CTO 给形「read 类新增·非默认放行」）──────────
+// 只读命令枚举（纯探针类·解释器/进程/网络写面命令一律不入集——node/python/pwsh/bash/
+// ssh/scp/git 等具写面能力的命令不属 read 类）。
+const READONLY_COMMANDS: ReadonlySet<string> = new Set([
+  'ls', 'dir', 'pwd', 'cat', 'type', 'echo', 'env', 'printenv', 'whoami',
+  'hostname', 'uname', 'which', 'where', 'date', 'get-childitem', 'get-content', 'select-string',
+]);
+
+/** 写面标记：命中任一即非只读（重定向/管道/串联/命令替换）。 */
+const SHELL_WRITE_MARKS: readonly string[] = ['>>', '>', '|', ';', '&', '`', '$(', '\n'];
+
+/** 命令是否属只读类（纯函数）：无写面标记 + 首 token ∈ 只读枚举（路径前缀与 .exe 后缀剥除）。 */
+export function isReadonlyShellCommand(command: string): boolean {
+  const cmd = command.trim();
+  if (!cmd) return false;
+  if (SHELL_WRITE_MARKS.some((mark) => cmd.includes(mark))) return false;
+  // 路径前缀剥除 + .exe 后缀归一（where.exe→where·.bat/.cmd 不剥——批内容任意不入只读类）
+  const base = cmd.split(/\s+/)[0].toLowerCase().replace(/^.*[\\/]/, '').replace(/\.exe$/, '');
+  return READONLY_COMMANDS.has(base);
+}
+
+/** writeAllowlist 是否显式含 'read' 类值（大小写不敏感·trim）。 */
+export function writeAllowlistHasReadClass(policy: SeatPolicy): boolean {
+  return policy.write.allowedRoots.some((root) => root.trim().toLowerCase() === 'read');
 }
