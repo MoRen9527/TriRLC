@@ -24,6 +24,7 @@
 // Rollback: TRIMODEL_KEY_STORAGE_MODE=s3 → plaintext mode.
 
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, copyFileSync, rmSync } from 'node:fs';
 import { encrypt, decrypt, isEncryptedFormat, canDeriveKey } from './key-encryptor.js';
 
@@ -56,6 +57,10 @@ export interface KeyCache {
   defaultModel: string;
   /** LG-058 N3：策略摘要维度（可选=legacy keys.json cache shape 兼容）。 */
   strategy?: PullStrategySummary | null;
+  /** A3①（DEM-055 增补十六 D2）：非密条目摘要（每 provider {model, updated_at,
+   * base_url, enabled}——configVersion 材料面·api_key 永不进此面 D-46）。
+   * 可选=legacy tier2 档兼容（旧档无此面·材料缺项照算）。 */
+  entries?: Record<string, { model: string; updated_at: string; base_url?: string; enabled: boolean }>;
   refreshIntervalS: number;
   fetchedAt: number;      // unix ms
   expiresAt: number;      // fetchedAt + 24h
@@ -376,6 +381,17 @@ async function fetchConfigFromCardApi(apiUrl: string, apiToken?: string): Promis
     return {
       ok: true,
       keys: keysFromPullEntries(json.entries ?? {}),
+      // A3①：非密条目摘要并存（configVersion 材料面·keys 面零动零行为变更）
+      ...(Object.keys(json.entries ?? {}).length > 0 ? {
+        entries: Object.fromEntries(
+          Object.entries(json.entries ?? {}).map(([provider, e]) => [provider, {
+            model: e.model,
+            updated_at: e.updated_at,
+            ...(e.base_url ? { base_url: e.base_url } : {}),
+            enabled: e.enabled === true,
+          }]),
+        ),
+      } : {}),
       defaultModel: json.default_model ?? 'tmv-deepseek-v4-pro',
       strategy: json.strategy ?? null,
       refreshIntervalS: json.refresh_interval_s ?? KEY_REFRESH_INTERVAL_S_DEFAULT,
@@ -415,8 +431,42 @@ async function reportCardStatus(state: 'applied' | 'failed', error?: string): Pr
 
 // ── Public API ──
 
-export function getKeyCache(): KeyCache | null {
-  if (!_keyCache) return null;
+// ── A3①（DEM-055 增补十六 D2）：configVersion —— daemon 配置版本指纹 ──
+// 材料=D2 裁定形子集（RLC daemon 侧）：{default_model, strategy.id, strategy.rule_ids,
+// entries: 每 provider {model, updated_at, base_url, enabled}}——local_config.version
+// 为 TriModel 侧面（daemon 无此面·材料缺项照算·毕报如实记）。
+// 规范化=键排序 stable stringify（同材料同哈希·与键序无关）；sha256[:16]；
+// **api_key 值永不进材料**（哈希不涉密值·D-46）——entries 摘要面只含非密字段。
+// 供给器消费形=A1 会话表 configVersionProvider（seat-sessions.ts 接线位·轮界内存
+// 比较·非盘读）——cache 刷新（15min stagger/refreshNow）换引用→下轮界版本差→
+// profile 翻转（增补十七轮界快照·温档语义）。
+export function computeConfigVersion(cache: KeyCache): string {
+  const material = {
+    default_model: cache.defaultModel ?? null,
+    strategy: cache.strategy
+      ? { id: cache.strategy.id ?? null, rule_ids: [...(cache.strategy.rule_ids ?? [])].sort() }
+      : null,
+    entries: Object.fromEntries(
+      Object.entries(cache.entries ?? {})
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([provider, e]) => [provider, {
+          model: e.model ?? null,
+          updated_at: e.updated_at ?? null,
+          ...(e.base_url ? { base_url: e.base_url } : {}),
+          enabled: e.enabled === true,
+        }]),
+    ),
+  };
+  const canonical = JSON.stringify(material, (_k, v: unknown) => {
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    }
+    return v;
+  });
+  return createHash('sha256').update(canonical, 'utf-8').digest('hex').slice(0, 16);
+}
+
+export function getKeyCache(): KeyCache | null {  if (!_keyCache) return null;
   // TK-017-fix: expired cache is still usable as fallback when TriModel is offline.
   // Only return null if cache is excessively stale (>7 days past expiry).
   // The design intent: TriModel provides keys online; trirlc works offline with cache.

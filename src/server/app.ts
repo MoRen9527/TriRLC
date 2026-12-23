@@ -66,7 +66,9 @@ import {
   describeConfig,
   refreshNow,
   verifyPull,
+  computeConfigVersion,
 } from '../config/key-cache.js';
+import { resolveSeatModelProfile } from '../orchestration/seat-profile.js';
 import { TaskMirrorPusher } from '../mirror/pusher.js';
 import type { MirrorTaskSnapshot } from '../mirror/types.js';
 import {
@@ -1745,6 +1747,20 @@ export function createTriRLCApp(env: TriRLCEnv) {
       const initialKeyCache = getKeyCache();
       if (initialKeyCache) applyKeyCacheToEnvironment(initialKeyCache);
 
+      // ── A3（DEM-055 批 2·增补十六 D2/十七轮界快照/十九席级叠加）：A1 会话表双接线位
+      // 挂真源——①configVersion 供给器（computeConfigVersion·cache 刷新换引用→下轮界
+      // 版本差→翻转·轮界内存比较非盘读）②席级 profile resolver（增补十九试点形·
+      // fail-closed 材料缺不出 profile）。keys 每轮现读路径显式化注记：agentLoop 每
+      // loop 起 createModelClient()（loop.ts:319）读 process.env 现值——env 由
+      // onKeyCacheUpdated(applyKeyCacheToEnvironment) 在 cache 刷新时更新（现役链·
+      // 本行即显式化锚）——换 key 下轮生效语义现役已真，A3① 落码=确认+测试锚。
+      const seatManager = getSeatSessionManager();
+      seatManager.configVersionProvider = () => {
+        const cache = getKeyCache();
+        return cache ? computeConfigVersion(cache) : undefined;
+      };
+      seatManager.profileResolver = (seat, def) => resolveSeatModelProfile(def);
+
       // C12: Validate model registry at startup (after key cache → env applied).
       // Checks that fallback-target models are in the registry; WARNING on gaps,
       // never blocks startup. W30: "Unknown model" was a registry gap in prod.
@@ -2473,18 +2489,33 @@ export function createTriRLCApp(env: TriRLCEnv) {
             defaultModel: cache?.defaultModel ?? null,
             strategy: cache?.strategy ?? null,
             hasKeys: cache ? Object.keys(cache.keys ?? {}).length > 0 : false,
+            // A3① D5 对表：域配置版本指纹（computeConfigVersion·sha256[:16] 非密材料）
+            domainVersion: cache ? computeConfigVersion(cache) : null,
             generatedAt: new Date().toISOString(),
           }));
           return;
         }
         // ③ GET /internal/v1/domain/model-config/status —— 读面缓存态（P3.2 轮界快照条件观测）。
+        // A3① D5 对表：domainVersion+每席 configVersion（A1 会话表投影·单向读）+drifted
+        // 清单（席版本≠域版本=drift·在途会话轮界快照未翻转为正常 drifted 面）。
         if (req.url === '/internal/v1/domain/model-config/status' && req.method === 'GET') {
           const cache = getKeyCache();
+          const domainVersion = cache ? computeConfigVersion(cache) : null;
+          const seats: Record<string, string | null> = {};
+          for (const s of getSeatSessionManager().state()) {
+            seats[s.seat] = s.configVersion ?? null;
+          }
+          const drifted = domainVersion
+            ? Object.entries(seats).filter(([, v]) => v !== null && v !== domainVersion).map(([k]) => k)
+            : [];
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({
             ok: true,
             cachePresent: cache !== null && cache !== undefined,
             defaultModel: cache?.defaultModel ?? null,
+            domainVersion,
+            seats,
+            drifted,
             generatedAt: new Date().toISOString(),
           }));
           return;
