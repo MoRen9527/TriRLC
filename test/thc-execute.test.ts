@@ -30,11 +30,24 @@ describe('P2.4 执行计划 — 命名会话（not-wired exit2 翻转判据）',
     if (p.kind === 'not-wired') { assert.equal(p.exitCode, 2); assert.ok(p.reason.includes('ghost-seat')); }
   });
 
-  it('外引擎 → not-wired exit2（claude-code/dsh/dsh-acp 实现体候窗·接口位留）', () => {
-    for (const argv of [['-n', 'r-cos', '-c', 'claude-code'], ['-n', 'r-cos', '-c', 'dsh', '--profile', 'x'], ['-n', 'r-cos', '-c', 'dsh-acp', '--profile', 'acp-r-cos']]) {
+  it('外引擎分派（P2.5 首批）：dsh→external-engine dsh-text 计划形·claude-code/dsh-acp 保持 not-wired（三批剪裁）', () => {
+    // 首批落：dsh→external-engine（protocol dsh-text·单发 boot 形·bin 解析链）
+    const dsh = named(['-n', 'r-cos', '-c', 'dsh']);
+    assert.equal(dsh.kind, 'external-engine');
+    if (dsh.kind === 'external-engine') {
+      assert.equal(dsh.protocol, 'dsh-text');
+      assert.equal(dsh.engine, 'dsh');
+      assert.ok(dsh.argv.includes('--profile') && dsh.argv.includes('headless'), 'boot 形 argv（TriRMC 现役实锚照落）');
+      assert.ok(['env', 'path', 'unresolved'].includes(dsh.binSource));
+    }
+    // 次批/三批：not-wired 保持（可测判据·剪裁原文）
+    for (const argv of [['-n', 'r-cos', '-c', 'claude-code'], ['-n', 'r-cos', '-c', 'dsh-acp', '--profile', 'acp-r-cos']]) {
       const p = named(argv);
       assert.equal(p.kind, 'not-wired');
-      if (p.kind === 'not-wired') assert.equal(p.exitCode, 2);
+      if (p.kind === 'not-wired') {
+        assert.equal(p.exitCode, 2);
+        assert.match(p.reason, /三批剪裁/);
+      }
     }
   });
 

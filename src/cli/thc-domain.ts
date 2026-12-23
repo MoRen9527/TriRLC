@@ -4,7 +4,9 @@
 // 出厂内置形（DEFAULT_DOMAIN_CONFIG·v3 §三 三域常驻档落法）+ 显式配置文件覆写
 // （<dataDir>/thc-domains.json·schema fail-closed 校验：坏档=拒用回出厂+warn 留痕）。
 
-export const THC_DOMAIN_CONFIG_SCHEMA_VERSION = '1.0.0';
+// P2.5 定形五点⑤（CTO 2026-12-24）：1.0.0→1.1.0 minor——seatProfile→引擎映射可选字段
+// （engineMap·缺省映射=现役形零变·谁改谁签照 P2.3）。
+export const THC_DOMAIN_CONFIG_SCHEMA_VERSION = '1.1.0';
 
 export interface ThcDomainEntry {
   /** 总编排缺省（v3 §2.2：tos=开·其余=关）。 */
@@ -20,7 +22,19 @@ export interface ThcDomainConfigFile {
   /** 签改时刻（ISO·显式配置必填）。 */
   signedAt: string;
   domains: Partial<Record<'tos' | 'trimmc' | 'trimlc' | 'trirmc' | 'trirlc', ThcDomainEntry>>;
+  /** P2.5 可选字段（1.1.0·minor）：seatProfile→thc -c 引擎映射（缺省映射=现役形：
+   * dsh-acp→dsh-acp/dsh-headless→dsh/thc-resident→thc/daemon-only→(无席)）。
+   * 键=seatProfile 枚举·值=ThcEngine 三外引擎之一+thc。 */
+  engineMap?: Partial<Record<ThcDomainEntry['seatProfile'], 'thc' | 'claude-code' | 'dsh' | 'dsh-acp'>>;
 }
+
+/** 缺省引擎映射（engineMap 缺省=现役形零变·P2.5 定形五点⑤）。 */
+export const DEFAULT_ENGINE_MAP: NonNullable<ThcDomainConfigFile['engineMap']> = {
+  'dsh-acp': 'dsh-acp',
+  'dsh-headless': 'dsh',
+  'thc-resident': 'thc',
+  'daemon-only': 'thc',
+};
 
 /** 出厂内置（v3 §三 三域常驻档落法·代码常量=零配置可用形）。 */
 export const DEFAULT_DOMAIN_CONFIG: ThcDomainConfigFile = {
@@ -59,6 +73,20 @@ export function validateDomainConfigFile(obj: unknown): { ok: true; config: ThcD
     const sp = e.seatProfile;
     if (sp !== 'dsh-acp' && sp !== 'dsh-headless' && sp !== 'thc-resident' && sp !== 'daemon-only') {
       return { ok: false, reason: `domains.${domain}.seatProfile invalid: ${String(sp)}` };
+    }
+  }
+  // P2.5：engineMap 可选（缺省映射现役形）——在=必须 object 且值合法（fail-closed 同族）
+  if (o.engineMap !== undefined) {
+    if (typeof o.engineMap !== 'object' || o.engineMap === null) {
+      return { ok: false, reason: 'engineMap must be object when present' };
+    }
+    const validEngines = ['thc', 'claude-code', 'dsh', 'dsh-acp'];
+    const validProfiles = ['dsh-acp', 'dsh-headless', 'thc-resident', 'daemon-only'];
+    for (const [profile, engine] of Object.entries(o.engineMap as Record<string, unknown>)) {
+      if (!validProfiles.includes(profile)) return { ok: false, reason: `engineMap.${profile} invalid seatProfile` };
+      if (typeof engine !== 'string' || !validEngines.includes(engine)) {
+        return { ok: false, reason: `engineMap.${profile} invalid engine: ${String(engine)}` };
+      }
     }
   }
   return { ok: true, config: o as unknown as ThcDomainConfigFile };

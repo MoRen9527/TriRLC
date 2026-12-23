@@ -1,16 +1,55 @@
-// ── thc 执行计划面（DEM-055 批 1 P2.4·执行链接线）──
-// 纯 plan 函数（可测）：thc 解析结果 → 执行计划（spawn argv/daemon HTTP 调用/not-wired）；
-// cli-thc.ts 薄执行层（spawn/fetch 按计划跑）。外引擎（claude-code/dsh/dsh-acp）实现体
-// 候窗（CTO 裁·接口位留）→ not-wired 计划（exit 2）。
+// ── thc 执行计划面（DEM-055 批 1 P2.4·执行链接线；P2.5 窗后首批接入分派形扩）──
+// 纯 plan 函数（可测）：thc 解析结果 → 执行计划（spawn argv/daemon HTTP 调用/not-wired/
+// external-engine）——cli-thc.ts 薄执行层按计划跑。
+// P2.5 三批剪裁（CTO 定形卷 2026-12-24·首批=dsh-text+openai 槽）：
+//   dsh→external-engine（protocol 'dsh-text'·单发 boot 形照 TriRMC session-bridge 现役实锚）
+//   claude-code/dsh-acp→保持 not-wired（次批/三批落·剪裁原文）。
+// dsh rc.2 实锚（TriRMC session-bridge 入册）：--session-id 只认带前缀全形 session-<uuid>。
 
-import type { ThcCommand } from './thc-args.js';
+import type { ThcCommand, ThcEngine } from './thc-args.js';
 import type { ThcDomainConfigFile } from './thc-domain.js';
+
+export type ExternalEngineProtocol = 'stream-json' | 'dsh-text' | 'acp-jsonrpc';
 
 export type ThcExecutionPlan =
   | { kind: 'foreground-spawn'; argv: string[]; label: string }
   | { kind: 'daemon-start'; argv: string[]; label: string }
   | { kind: 'daemon-deliver'; url: string; body: string; headers: Record<string, string>; label: string }
+  | {
+      kind: 'external-engine';
+      engine: Exclude<ThcEngine, 'thc'>;
+      protocol: ExternalEngineProtocol;
+      /** 引擎二进制解析链（①TRILC_<ENGINE>_BIN env→②PATH which——实勘位候部署窗·dev 机零二进制照 D-24 机位断言）。 */
+      bin: string;
+      binSource: 'env' | 'path' | 'unresolved';
+      argv: string[];
+      label: string;
+    }
   | { kind: 'not-wired'; reason: string; exitCode: 2 };
+
+/** dsh 二进制解析链（TriRMC bridge 四链同形简化：env→PATH·unresolved=计划照出执行层显式指引）。 */
+export function resolveExternalBin(engine: 'dsh' | 'claude-code' | 'dsh-acp', env: NodeJS.ProcessEnv = process.env): { bin: string; source: 'env' | 'path' | 'unresolved' } {
+  const envKey = engine === 'dsh' ? 'TRILC_DSH_BIN' : engine === 'claude-code' ? 'TRILC_CLAUDE_BIN' : 'TRILC_DSH_ACP_BIN';
+  const fromEnv = env[envKey]?.trim();
+  if (fromEnv) return { bin: fromEnv, source: 'env' };
+  // PATH 面照 TriRMC 形：dsh 候补实勘位先于 which（sg 机 /srv/fleet/dsh/node_modules/.bin/dsh）
+  const fallbackProbe = engine === 'dsh' ? '/srv/fleet/dsh/node_modules/.bin/dsh' : engine === 'claude-code' ? 'claude' : 'dsh';
+  return { bin: fallbackProbe, source: env.PATH ? 'path' : 'unresolved' };
+}
+
+/** dsh 文本协议单发 boot 形（TriRMC session-bridge 现役实锚照落·会话续接面候次批如实注记）。 */
+export function planDshTextEngine(cmd: Extract<ThcCommand, { mode: 'named' }>, task: string): Extract<ThcExecutionPlan, { kind: 'external-engine' }> {
+  const { bin, source } = resolveExternalBin('dsh');
+  return {
+    kind: 'external-engine',
+    engine: 'dsh',
+    protocol: 'dsh-text',
+    bin,
+    binSource: source,
+    argv: [bin, '--profile', 'headless', task],
+    label: `external dsh boot (${cmd.seat}·profile headless)`,
+  };
+}
 
 /**
  * daemon internal API 鉴权头（P3·CTO 硬提醒①：X-Internal-Token 非 Bearer——现役实锚
@@ -27,9 +66,16 @@ export function planNamedSession(
   rosterAgentOf: (seat: string) => string | undefined,
   daemonBaseUrl = 'http://127.0.0.1:8711',
 ): ThcExecutionPlan {
+  if (cmd.engine === 'dsh') {
+    // P2.5 首批（CTO 定形三批剪裁）：dsh-text 面=单发 boot（会话续接面候次批注记）
+    const task = cmd.headless
+      ? `seat session opened (thc -n ${cmd.seat} -p)`
+      : `seat session opened (thc -n ${cmd.seat})`;
+    return planDshTextEngine(cmd, task);
+  }
   if (cmd.engine !== 'thc') {
-    // CTO 裁：外引擎实现体候窗（接口位已留）——not-wired 可测判据
-    return { kind: 'not-wired', reason: `engine ${cmd.engine} adapter pending（外引擎薄适配器候窗·thc 壳接口位已留）`, exitCode: 2 };
+    // P2.5 三批剪裁：claude-code=次批·dsh-acp=三批——not-wired 保持（可测判据）
+    return { kind: 'not-wired', reason: `engine ${cmd.engine} adapter pending（P2.5 三批剪裁：claude-code 次批·dsh-acp 三批）`, exitCode: 2 };
   }
   const agent = rosterAgentOf(cmd.seat);
   if (!agent) {
