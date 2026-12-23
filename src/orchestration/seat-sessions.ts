@@ -12,6 +12,7 @@
 // v1 范围外：主动健康巡检（等 TOS watcher）。
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { parseSeatUpstreamFrame, buildUserEnvelope, buildInterruptEnvelope } from '../contracts/seat-contract.js';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -342,18 +343,20 @@ export class SeatSessionManager {
       mkdirSync(logDir, { recursive: true });
       appendFileSync(join(logDir, `seat-${def.seat}.log`), `[proto] ${t}\n`, { encoding: 'utf-8' });
     } catch { /* 日志面零阻断 */ }
-    let obj: Record<string, unknown> | null = null;
-    try { obj = JSON.parse(t) as Record<string, unknown>; } catch { return; } // 非 JSON 噪声容忍跳过
-    if (!obj) return;
-    if (obj.type === 'system' && obj.subtype === 'init' && typeof obj.session_id === 'string') {
-      proc.sessionId = obj.session_id;
-      persistSessionId(def.seat, obj.session_id); // BN1①：sessionId 落盘续档
-      this.emitSeatEvent(def.seat, { type: 'session', origin: 'system', role: 'system', sessionId: obj.session_id });
+    // ── P1.1 seat contract 正形（DEM-055 批 1·工单 APPROVE）：帧解析抽 contract 模块 ──
+    // 行为零变：非 JSON/空行噪声容忍跳过；未知帧 schema 拒（fail-closed reason 在
+    // parseSeatUpstreamFrame·本层静默跳过与现役一致，reason 面供后续观测窗用）。
+    const parsed = parseSeatUpstreamFrame(t);
+    if (!parsed.ok) return;
+    const obj = parsed.frame as unknown as Record<string, unknown>;
+    if (obj.type === 'system' && parsed.frame.type === 'system') {
+      proc.sessionId = parsed.frame.session_id;
+      persistSessionId(def.seat, parsed.frame.session_id); // BN1①：sessionId 落盘续档
+      this.emitSeatEvent(def.seat, { type: 'session', origin: 'system', role: 'system', sessionId: parsed.frame.session_id });
       return;
     }
-    if (obj.type === 'assistant') {
-      const msg = obj.message as { content?: unknown } | undefined;
-      const text = typeof msg?.content === 'string' ? msg.content : '';
+    if (parsed.frame.type === 'assistant') {
+      const text = parsed.frame.message.content;
       if (text.trim()) {
         proc.lastAssistant = text;
         const replyTo = proc.busyTurn?.origin === 'tui' ? 'tui' as const : 'daemon' as const;
@@ -368,46 +371,46 @@ export class SeatSessionManager {
     // CLI 协议流已有三路中间事件（chat-headless writeOut）：stream_event=token 增量、
     // tool_call/tool_result=工具行——旧形全部丢弃=投递后只等终态「像死机」根因。
     // progress 瞬态不落 sidecar（只 fanout 在线订阅者），attach 重开不回放。
-    if (obj.type === 'stream_event' && typeof obj.delta === 'string') {
+    if (parsed.frame.type === 'stream_event') {
       this.emitSeatEvent(def.seat, {
         type: 'progress', origin: 'system', role: 'assistant',
         sessionId: proc.sessionId, turnId: proc.busyTurn?.turnId,
         progress: {
-          kind: 'text_delta', delta: obj.delta,
-          ...(typeof obj.turn === 'number' ? { turn: obj.turn } : {}),
+          kind: 'text_delta', delta: parsed.frame.delta,
+          ...(typeof parsed.frame.turn === 'number' ? { turn: parsed.frame.turn } : {}),
         },
       });
       return;
     }
-    if (obj.type === 'tool_call') {
+    if (parsed.frame.type === 'tool_call') {
       this.emitSeatEvent(def.seat, {
         type: 'progress', origin: 'system', role: 'assistant',
         sessionId: proc.sessionId, turnId: proc.busyTurn?.turnId,
         progress: {
           kind: 'tool_call',
-          name: typeof obj.name === 'string' ? obj.name : '',
-          summary: typeof obj.arguments === 'string' ? obj.arguments.slice(0, 200) : undefined,
-          ...(typeof obj.turn === 'number' ? { turn: obj.turn } : {}),
+          name: parsed.frame.name,
+          summary: typeof parsed.frame.arguments === 'string' ? parsed.frame.arguments.slice(0, 200) : undefined,
+          ...(typeof parsed.frame.turn === 'number' ? { turn: parsed.frame.turn } : {}),
         },
       });
       return;
     }
-    if (obj.type === 'tool_result') {
+    if (parsed.frame.type === 'tool_result') {
       this.emitSeatEvent(def.seat, {
         type: 'progress', origin: 'system', role: 'assistant',
         sessionId: proc.sessionId, turnId: proc.busyTurn?.turnId,
         progress: {
-          kind: 'tool_result', isError: obj.is_error === true,
-          summary: typeof obj.content === 'string' ? obj.content.slice(0, 200) : undefined,
-          ...(typeof obj.turn === 'number' ? { turn: obj.turn } : {}),
+          kind: 'tool_result', isError: parsed.frame.is_error === true,
+          summary: typeof parsed.frame.content === 'string' ? parsed.frame.content.slice(0, 200) : undefined,
+          ...(typeof parsed.frame.turn === 'number' ? { turn: parsed.frame.turn } : {}),
         },
       });
       return;
     }
-    if (obj.type === 'result') {
-      const reply = typeof obj.result === 'string' ? obj.result : proc.lastAssistant;
-      const isError = obj.is_error === true;
-      const errDetail = (typeof obj.error === 'string' && obj.error) || (isError ? proc.lastError : undefined);
+    if (parsed.frame.type === 'result') {
+      const reply = typeof parsed.frame.result === 'string' ? parsed.frame.result : proc.lastAssistant;
+      const isError = parsed.frame.is_error === true;
+      const errDetail = (typeof parsed.frame.error === 'string' && parsed.frame.error) || (isError ? proc.lastError : undefined);
       const replyTo = proc.busyTurn?.origin === 'tui' ? 'tui' as const : 'daemon' as const;
       const turnId = proc.busyTurn?.turnId;
       if (!proc.lastAssistant.trim() && reply.trim()) {
@@ -530,12 +533,8 @@ export class SeatSessionManager {
     proc.lastAssistant = '';
     const turnId = randomUUID();
     proc.turnSeq += 1; // ③：受理即计数（busyInfo「在跑第 N 轮」读数源）
-    const envelope = JSON.stringify({
-      type: 'user',
-      message: { role: 'user', content: message },
-      session_id: proc.sessionId ?? '',
-      parent_tool_use_id: null,
-    }) + '\n';
+    // P1.1 seat contract：下行 user envelope 经 contract 构造（schema 正形·行为零变）
+    const envelope = buildUserEnvelope(message, proc.sessionId ?? '');
     return await new Promise((resolve) => {
       const waiter: TurnWaiter = { turnId, origin, startedAt: new Date().toISOString(), resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
       waiter.timer = setTimeout(() => onTurnTimeout(proc!, waiter, timeoutMs), timeoutMs);
@@ -579,11 +578,7 @@ const INTERRUPT_GRACE_MS = 5_000;
 export function onTurnTimeout(proc: SeatProc, waiter: TurnWaiter, timeoutMs: number, graceMs: number = INTERRUPT_GRACE_MS): void {
   if (proc.busyTurn !== waiter || waiter.settled) return;
   try {
-    proc.child.stdin.write(Buffer.from(JSON.stringify({
-      type: 'control_request',
-      request_id: waiter.turnId,
-      request: { subtype: 'interrupt' },
-    }) + '\n', 'utf-8'));
+    proc.child.stdin.write(Buffer.from(buildInterruptEnvelope(waiter.turnId), 'utf-8'));
   } catch { /* stdin 已闭→宽限 kill 兜底 */ }
   waiter.graceTimer = setTimeout(() => {
     if (proc.busyTurn !== waiter || waiter.settled) return;
