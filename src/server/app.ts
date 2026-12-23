@@ -3311,6 +3311,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           }
 
           // ── Local agentLoop fallback ──
+          agentRouteStats.fallback += 1; // A6 必修①：统一入口插桩（proxy catch 回退汇此处·一处防双计）
           const loopOptions: AgentLoopOptions = {
             model: parsed.model ?? 'tmv-deepseek-v4-pro',
             systemPrompt: parsed.systemPrompt ?? '',

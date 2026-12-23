@@ -70,13 +70,37 @@ describe('P2.4 执行计划 — 域模式（trirlc 试点接线·其他域阶段
   });
 });
 
+// ── 必修②（A6 回修）：trirlc 显式档改 dsh-headless → planDomainLaunch 拒形全链真例 ──
+// （P3 半链止于 config 层——此例串 resolveDomainConfig→planDomainLaunch 全链）
+import { resolveDomainConfig, THC_DOMAIN_CONFIG_SCHEMA_VERSION } from '../src/cli/thc-domain.js';
+
+describe('A6 必修② — file 源 dsh-headless → planDomainLaunch 拒形全链', () => {
+  it('trirlc 显式档 dsh-headless：config 层生效 + plan 层拒（非 thc-resident）', () => {
+    const explicit = JSON.stringify({
+      schemaVersion: THC_DOMAIN_CONFIG_SCHEMA_VERSION,
+      modifiedBy: 'reviewer',
+      signedAt: '2026-12-24T00:00:00+08:00',
+      domains: { trirlc: { orchestration: false, seatProfile: 'dsh-headless' } },
+    });
+    const resolved = resolveDomainConfig((p) => (p === 'thc-domains.json' ? explicit : null));
+    assert.equal(resolved.source, 'file');
+    assert.equal(resolved.config.domains.trirlc?.seatProfile, 'dsh-headless');
+    const parsed = parseThcArgs(['trirlc']);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok && parsed.parsed.mode === 'domain') {
+      const plan = planDomainLaunch(parsed.parsed, resolved.config);
+      assert.equal(plan.kind, 'not-wired');
+      if (plan.kind === 'not-wired') {
+        assert.equal(plan.exitCode, 2);
+        assert.ok(plan.reason.includes('dsh-headless'));
+      }
+    } else assert.fail();
+  });
+});
+
 // ── A6 观测读数面（语义登记·试点原路径不动）——getAgentRouteStats 导出+daemonAuthHeaders 形 ──
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { getAgentRouteStats } from '../src/server/app.js';
-import { daemonAuthHeaders } from '../src/cli/thc-execute.js';
-import { createTriRLCApp } from '../src/server/app.js';
+import { daemonAuthHeaders, planDomainLaunch } from '../src/cli/thc-execute.js';
 
 describe('A6 登记形 — /internal/v1/agent 语义登记读数', () => {
   it('getAgentRouteStats 导出面（proxy/fallback 双计数·进程内存面）', () => {
