@@ -9,8 +9,17 @@ import type { ThcDomainConfigFile } from './thc-domain.js';
 export type ThcExecutionPlan =
   | { kind: 'foreground-spawn'; argv: string[]; label: string }
   | { kind: 'daemon-start'; argv: string[]; label: string }
-  | { kind: 'daemon-deliver'; url: string; body: string; label: string }
+  | { kind: 'daemon-deliver'; url: string; body: string; headers: Record<string, string>; label: string }
   | { kind: 'not-wired'; reason: string; exitCode: 2 };
+
+/**
+ * daemon internal API 鉴权头（P3·CTO 硬提醒①：X-Internal-Token 非 Bearer——现役实锚
+ * app.ts internal 族）。token 读 env 值面零打印（D-46）。
+ */
+export function daemonAuthHeaders(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const token = env.TRILC_INTERNAL_TOKEN;
+  return token ? { 'X-Internal-Token': token } : {};
+}
 
 /** 命名会话执行计划（thc -n <seat> [-p] [-c engine]）。 */
 export function planNamedSession(
@@ -32,6 +41,7 @@ export function planNamedSession(
       kind: 'daemon-deliver',
       url: `${daemonBaseUrl}/internal/v1/agents/${encodeURIComponent(cmd.seat)}/message`,
       body: JSON.stringify({ message: `seat session opened (thc -n ${cmd.seat} -p)`, timeoutMs: 120_000 }),
+      headers: daemonAuthHeaders(),
       label: `daemon-deliver ${cmd.seat}`,
     };
   }

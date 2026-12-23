@@ -53,6 +53,11 @@ describe('P2.3 — 显式文件覆写（谁改谁签 fail-closed）', () => {
     if (!v.ok) assert.ok(v.reason.includes('谁改谁签'));
     const badProfile = JSON.stringify({ schemaVersion: THC_DOMAIN_CONFIG_SCHEMA_VERSION, modifiedBy: 'x', signedAt: 't', domains: { tos: { orchestration: true, seatProfile: 'bogus' } } });
     assert.equal(validateDomainConfigFile(JSON.parse(badProfile)).ok, false);
+    // 联动分支测例（P2.4 审形点名补）：trirlc 显式改 dsh-headless → planDomainLaunch 拒（非 thc-resident 档不走本机域拉起）
+    const trirlcDsh = JSON.stringify({ schemaVersion: THC_DOMAIN_CONFIG_SCHEMA_VERSION, modifiedBy: 'tester', signedAt: 't', domains: { trirlc: { orchestration: false, seatProfile: 'dsh-headless' } } });
+    const rDsh = resolveDomainConfig((p) => (p === 'thc-domains.json' ? trirlcDsh : null));
+    assert.equal(rDsh.source, 'file');
+    assert.equal(rDsh.config.domains.trirlc?.seatProfile, 'dsh-headless');
     let warned = 0;
     const r1 = resolveDomainConfig((p) => (p === 'thc-domains.json' ? badVersion : null));
     assert.equal(r1.source, 'builtin');

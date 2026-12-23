@@ -27,6 +27,8 @@ import { isPlanModeActive, PLAN_MODE_WHITELIST } from '../tools/plan-mode.js';
 import { validateMessage, type GuardResult } from '@tricompany/agent-core';
 import { listAgents as listClaudeAgents, sendMessage as sendClaudeMessage } from '../orchestration/session-bridge.js';
 import { getSeatSessionManager } from '../orchestration/seat-sessions.js';
+import { buildSeatRegistrySnapshot } from '../contracts/seat-registry.js';
+import { journalPathFor } from '../contracts/message-journal.js';
 import { buildRlocalRosterView } from '../orchestration/seat-roster-view.js';
 import { registerSeatAttachServer } from './seat-attach.js';
 import type { Message, ToolDefinition, UsageSummary } from 'trimodel';
@@ -2538,6 +2540,57 @@ export function createTriRLCApp(env: TriRLCEnv) {
               created_at: m.createdAt,
             })),
           }));
+          return;
+        }
+
+        // ── B4/P3 域读面三端点（DEM-055 批 1·工单 P3）──
+        // ① GET /internal/v1/registry/seats —— P1.3 registry 快照投影（seat/agent/status/
+        //    pid/live/busy/…·COS 面席位态可读）。鉴权面同 internal 族（X-Internal-Token）。
+        if (req.url === '/internal/v1/registry/seats' && req.method === 'GET') {
+          const manager = getSeatSessionManager();
+          const snapshot = buildSeatRegistrySnapshot({ states: manager.state(), busyInfo: (seat) => manager.busyInfo(seat) });
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...snapshot }));
+          return;
+        }
+        // ② GET /internal/v1/domain/model-config —— B4 三档生效读面（key-cache defaultModel
+        //    =策略窗命中→卡 default_model→env 三层求值现役面直读·增补十六/十七）。
+        if (req.url === '/internal/v1/domain/model-config' && req.method === 'GET') {
+          const cache = getKeyCache();
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: true,
+            defaultModel: cache?.defaultModel ?? null,
+            strategy: cache?.strategy ?? null,
+            hasKeys: cache ? Object.keys(cache.keys ?? {}).length > 0 : false,
+            generatedAt: new Date().toISOString(),
+          }));
+          return;
+        }
+        // ③ GET /internal/v1/domain/model-config/status —— 读面缓存态（P3.2 轮界快照条件观测）。
+        if (req.url === '/internal/v1/domain/model-config/status' && req.method === 'GET') {
+          const cache = getKeyCache();
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: true,
+            cachePresent: cache !== null && cache !== undefined,
+            defaultModel: cache?.defaultModel ?? null,
+            generatedAt: new Date().toISOString(),
+          }));
+          return;
+        }
+        // ④ GET /internal/v1/message-journal?limit=N —— P1.2 journal 尾读（COS 台账对表面）。
+        const journalReadMatch = req.url?.match(/^\/internal\/v1\/message-journal(?:\?limit=(\d+))?$/);
+        if (journalReadMatch && req.method === 'GET') {
+          const limit = Math.max(1, Math.min(500, Number(journalReadMatch[1]) || 100));
+          const path = journalPathFor(env.dataDir);
+          let lines: string[] = [];
+          try {
+            const raw = readFileSync(path, 'utf-8');
+            lines = raw.split(/\r?\n/).filter((l) => l.trim()).slice(-limit);
+          } catch { /* 无 journal=空态如实 */ }
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, count: lines.length, entries: lines.map((l) => { try { return JSON.parse(l); } catch { return { raw: l }; } }) }));
           return;
         }
 
