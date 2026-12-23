@@ -6,8 +6,8 @@
 // 版本：SEAT_CONTRACT_VERSION——帧 schema 变更走版本位（谁改谁签·同域配置纪律）。
 // 纯 schema/parse/build 面：零 IO 零状态（Sidecar/日志/SSE fanout 仍归 seat-sessions）。
 
-/** seat contract 帧合同版本（semver·帧族/必填字段变更须 bump）。 */
-export const SEAT_CONTRACT_VERSION = '1.0.0';
+/** seat contract 帧合同版本（semver·帧族/必填字段变更须 bump）。1.1.0：user 帧增可选 message_id（P1.2 journal 全链）。 */
+export const SEAT_CONTRACT_VERSION = '1.1.0';
 
 // ── 上行帧（CLI → daemon）─────────────────────────────────────────────
 
@@ -73,6 +73,8 @@ export interface SeatUserEnvelopeFrame {
   message: { role: 'user'; content: string };
   session_id: string;
   parent_tool_use_id: null;
+  /** P1.2（1.1.0 增）：投递帧 id——journal 全链对表键（幂等双投抑制+审计）。 */
+  message_id?: string;
 }
 
 export interface SeatInterruptFrame {
@@ -164,13 +166,14 @@ export function parseSeatUpstreamFrame(line: string): SeatFrameParseResult {
 // ── 构造（下行）────────────────────────────────────────────────────────
 
 /** 构造 user turn envelope（deliverSeat 下行·字节形由调用方 stdin.write(Buffer.from(...,'utf-8'))）。 */
-export function buildUserEnvelope(content: string, sessionId: string): string {
+export function buildUserEnvelope(content: string, sessionId: string, messageId?: string): string {
   const frame: SeatUserEnvelopeFrame = {
     type: 'user',
     message: { role: 'user', content },
     session_id: sessionId,
     parent_tool_use_id: null,
   };
+  if (messageId) frame.message_id = messageId;
   return JSON.stringify(frame) + '\n';
 }
 

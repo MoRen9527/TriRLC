@@ -99,3 +99,50 @@ describe('seat contract — 下行构造', () => {
     assert.match(SEAT_CONTRACT_VERSION, /^\d+\.\d+\.\d+$/);
   });
 });
+
+// ── P1.2 message journal（v1 卷定形：ts/from/to/summary/message_id/outcome+幂等）──
+import { MessageJournalIndex, appendMessageJournal, journalPathFor } from '../src/contracts/message-journal.js';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+describe('P1.2 message journal — jsonl 五字段+幂等双投抑制', () => {
+  it('record 落盘五字段齐（D-46：summary 截断 200）+index 查重', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p12-journal-'));
+    try {
+      const idx = new MessageJournalIndex(dir);
+      assert.equal(idx.has('m1'), false);
+      assert.equal(idx.record(dir, { from: 'tui', to: 'r-cos', summary: 's'.repeat(300), message_id: 'm1', outcome: 'delivered' }), true);
+      assert.equal(idx.has('m1'), true);
+      const line = JSON.parse(readFileSync(journalPathFor(dir), 'utf-8').trim());
+      assert.equal(line.message_id, 'm1');
+      assert.equal(line.from, 'tui');
+      assert.equal(line.to, 'r-cos');
+      assert.equal(line.outcome, 'delivered');
+      assert.equal(line.summary.length, 200); // 截断
+      assert.ok(typeof line.ts === 'string' && line.ts.length > 0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('启动加载既有 journal 建 index（跨进程幂等）+空 message_id 拒记', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p12-journal2-'));
+    try {
+      appendMessageJournal(dir, { ts: 't', from: 'a', to: 'b', summary: 's', message_id: 'm-legacy', outcome: 'delivered' });
+      const idx = new MessageJournalIndex(dir);
+      assert.equal(idx.has('m-legacy'), true);
+      assert.equal(idx.record(dir, { from: 'a', to: 'b', summary: '', message_id: '', outcome: 'delivered' }), false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('duplicate_suppressed outcome 落盘形（deliver 抑制路径载荷对表）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p12-journal3-'));
+    try {
+      const idx = new MessageJournalIndex(dir);
+      idx.record(dir, { from: 'daemon', to: 'r-fsd', summary: 'x', message_id: 'dup1', outcome: 'delivered' });
+      idx.record(dir, { from: 'daemon', to: 'r-fsd', summary: 'x', message_id: 'dup1', outcome: 'duplicate_suppressed' });
+      const lines = readFileSync(journalPathFor(dir), 'utf-8').trim().split('\n');
+      assert.equal(lines.length, 2);
+      assert.equal(JSON.parse(lines[1]!).outcome, 'duplicate_suppressed');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

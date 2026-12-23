@@ -13,6 +13,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { parseSeatUpstreamFrame, buildUserEnvelope, buildInterruptEnvelope } from '../contracts/seat-contract.js';
+import { MessageJournalIndex } from '../contracts/message-journal.js';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -77,6 +78,8 @@ export interface SeatStreamEvent {
   /** 席回复对应的输入来源；TUI 用以区分「回 holder」与「回我」。 */
   replyTo?: 'daemon' | 'tui';
   turnId?: string;
+  /** P1.2 message journal：投递帧 message_id（全链审计键）。 */
+  messageId?: string;
   ok?: boolean;
   error?: string;
   /** type='progress' 时的中间过程载荷。 */
@@ -192,6 +195,8 @@ export function seatDomainCwd(def: Pick<SeatDefinition, 'seat' | 'cwd'>): string
 
 export class SeatSessionManager {
   private procs = new Map<string, SeatProc>();
+  /** P1.2 message journal index（幂等查重+jsonl 落盘·v1 卷定形 ts/from/to/summary/message_id/outcome）。 */
+  private journal = new MessageJournalIndex(dataDir());
   private rosterCache: SeatDefinition[] | null = null;
   private subscribers = new Map<string, Set<SeatEventListener>>();
 
@@ -518,7 +523,7 @@ export class SeatSessionManager {
   }
 
   /** 投递一回合（懒拉起·单飞闸·超时 interrupt→kill 梯）。 */
-  async deliver(seat: string, message: string, timeoutMs = 300_000, origin: SeatOrigin = 'daemon'): Promise<{ ok: boolean; reply: string; sessionId?: string; error?: string }> {
+  async deliver(seat: string, message: string, timeoutMs = 300_000, origin: SeatOrigin = 'daemon', messageIdArg?: string): Promise<{ ok: boolean; reply: string; sessionId?: string; error?: string }> {
     const def = this.roster().find((d) => d.seat === seat);
     if (!def) return { ok: false, reply: '', error: `seat_not_found:${seat}` };
     // BN1①（T-01）：崩溃重连 resumeId=内存态优先·落盘档兜底——懒拉起逻辑收敛 ignite
@@ -533,8 +538,16 @@ export class SeatSessionManager {
     proc.lastAssistant = '';
     const turnId = randomUUID();
     proc.turnSeq += 1; // ③：受理即计数（busyInfo「在跑第 N 轮」读数源）
-    // P1.1 seat contract：下行 user envelope 经 contract 构造（schema 正形·行为零变）
-    const envelope = buildUserEnvelope(message, proc.sessionId ?? '');
+    // ── P1.2 message journal（DEM-055 批 1·v1 卷定形）：message_id 全链+幂等双投抑制 ──
+    // 调用方可显式传 messageId（HTTP 端点链）——缺省本进程生成；重投同 id=抑制（不写 stdin）。
+    const messageId = messageIdArg ?? randomUUID();
+    if (this.journal.has(messageId)) {
+      this.journal.record(dataDir(), { from: origin, to: seat, summary: message.slice(0, 120), message_id: messageId, outcome: 'duplicate_suppressed' });
+      return { ok: false, reply: '', sessionId: proc.sessionId, error: `duplicate_message_id:${messageId}` };
+    }
+    // P1.1 seat contract：下行 user envelope 经 contract 构造（schema 正形·1.1.0 增 message_id 全链）
+    const envelope = buildUserEnvelope(message, proc.sessionId ?? '', messageId);
+    this.journal.record(dataDir(), { from: origin, to: seat, summary: message.slice(0, 120), message_id: messageId, outcome: 'delivered' });
     return await new Promise((resolve) => {
       const waiter: TurnWaiter = { turnId, origin, startedAt: new Date().toISOString(), resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
       waiter.timer = setTimeout(() => onTurnTimeout(proc!, waiter, timeoutMs), timeoutMs);
@@ -543,8 +556,8 @@ export class SeatSessionManager {
       proc.child.stdin.write(Buffer.from(envelope, 'utf-8'));
       this.emitSeatEvent(seat, {
         type: 'message', origin, role: 'user', content: message,
-        sessionId: proc.sessionId, turnId,
-      });
+        sessionId: proc.sessionId, turnId, messageId,
+      } as SeatStreamEvent);
     });
   }
 
