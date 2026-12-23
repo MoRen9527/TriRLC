@@ -109,6 +109,24 @@ describe('A1 门禁① — SeatSessionStore 字段组快照+configVersion 三态
     assert.equal(store.get('r-fsd')!.configVersion, 'v2', '版本照翻');
   });
 
+  it('防穿透独立例（CTO A1 审形 7c258b5ec 后窗补）：改读面值→真源零染（含嵌套 profile·session 侧读面同理）', () => {
+    const store = new SeatSessionStore();
+    store.set('r-fsd', { sessionId: 'sess-1', configVersion: 'v1', modelProfile: PROFILE_V1, turnBoundaryAt: 't0' });
+    // 读面三入口逐一防穿透：get / getSessionMeta / listSessions
+    const viaGet = store.get('r-fsd')!;
+    viaGet.modelProfile!.model = 'mutated-get';
+    viaGet.configVersion = 'mutated-get';
+    const viaSession = store.getSessionMeta('sess-1')!;
+    viaSession.modelProfile!.baseUrl = 'mutated-session';
+    const viaList = store.listSessions().find((m) => m.seat === 'r-fsd')!;
+    viaList.modelProfile!.keyRef = 'mutated-list';
+    const truth = store.get('r-fsd')!;
+    assert.equal(truth.modelProfile!.model, 'glm-5.3', 'get 读面改值不穿真源');
+    assert.equal(truth.configVersion, 'v1');
+    assert.equal(truth.modelProfile!.baseUrl, 'http://127.0.0.1:8460', 'getSessionMeta 读面改值不穿真源');
+    assert.equal(truth.modelProfile!.keyRef, 'glm-main', 'listSessions 读面改值不穿真源');
+  });
+
   it('供给器未接线（daemonConfigVersion 缺）→不进入比较不翻转·轮界时刻照更', () => {
     const store = new SeatSessionStore();
     store.set('r-fsd', { sessionId: 'sess-1', configVersion: 'v1', modelProfile: PROFILE_V1, turnBoundaryAt: 't0' });
