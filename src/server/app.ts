@@ -20,8 +20,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { TriRLCEnv } from '../config/env.js';
 import { getDaemonToken } from '../config/env.js';
 import { resolveWeeklyPlaneRoot } from '../project/weekly-plane-root.js';
-import { agentLoop, register as registerTool, canUseTool } from '@tricompany/agent-core';
-import type { AgentEvent, AgentLoopOptions, AgentLoopDeps } from '@tricompany/agent-core';
+import { agentLoop, register as registerTool, canUseTool, SessionHistoryStore } from '@tricompany/agent-core';
+import type { AgentEvent, AgentLoopOptions, AgentLoopDeps, SessionHistoryHook } from '@tricompany/agent-core';
 import type { AgentTier, PermissionMode, PermissionRule } from '@tricompany/agent-core';
 import { isPlanModeActive, PLAN_MODE_WHITELIST } from '../tools/plan-mode.js';
 import { validateMessage, type GuardResult } from '@tricompany/agent-core';
@@ -1419,6 +1419,10 @@ export function createTriRLCApp(env: TriRLCEnv) {
     dbPath: `${env.dataDir}/event-queue.db`,
   });
   const sessionStore = createSessionStore(`${env.dataDir}/sessions.db`);
+  // ── A4（DEM-055 增补五·「接线也得接」）：daemon 路径 session-history JSONL 档仓——
+  // 与席位族同 projects root 同 version（resume 链全域可读）；/v1/messages 与
+  // tasks/submit 两路径的 loop 经 options.history 挂增量钩子（现役仅 chat-headless 接）。
+  const daemonHistoryStore = new SessionHistoryStore(join(env.dataDir, 'projects'), 'trirlc-0.9.1');
   // ── LG-026 信件 DB（P2-B1：端点挂通用面双实例可用，P4 互备基座）──
   // leaderId 与组长 agentId 同源 LEAD_AGENT_ID（单一来源常量，防两处漂移）。
   const letterStore = createLetterStore(`${env.dataDir}/letters.db`, { leaderId: LEAD_AGENT_ID });
@@ -3029,6 +3033,14 @@ export function createTriRLCApp(env: TriRLCEnv) {
           // TC-001 FR-1 的逐轮动态锚点互补；无 task_plan 时为空串零变化）
           const systemPromptTail = harness ? formatTaskPlanChecklist(harness.task_plan) : '';
 
+          // ── A4（增补五）：sessionId 提前生成（原 auto-save 段生成时点前移·同 id 两用：
+          // session-history JSONL 档名 + sessions.db 键）+ 轮界钩 cb 注册（观测留痕形·
+          // A1 会话表 registerTurnBoundary 位·cb 抛错隔离由 store 保）。
+          const sessionId = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+          getSeatSessionManager().sessionStore.registerTurnBoundary(sessionId, (ev) => {
+            console.log(`[a4:turn-boundary] /v1/messages session=${ev.sessionId} changed=${ev.configVersionChanged} at=${ev.turnBoundaryAt}`);
+          });
+
           const loopOptions: AgentLoopOptions = {
             model,
             systemPrompt: (parsed.system || defaultSystemPrompt()) + systemPromptTail,
@@ -3040,6 +3052,13 @@ export function createTriRLCApp(env: TriRLCEnv) {
             fallbackModel: (parsed.fallback_model as string) || undefined,
             tier: 'main',
             cwd: env.cwd,
+            // A4（增补五）：session-history JSONL 增量钩子——loop 内每新增消息实时
+            // appendMessage（跳 system·种子不入档由 sessions.db 全量 flush 互补承载）。
+            history: {
+              store: daemonHistoryStore,
+              sessionId,
+              cwd: env.cwd,
+            } satisfies SessionHistoryHook,
             // C8: Use resolved permission mode (from request body or env default)
             permissionMode: effectivePermissionMode,
             permissionRules: mergedPermissionRules.length > 0 ? mergedPermissionRules : undefined,
@@ -3098,6 +3117,11 @@ export function createTriRLCApp(env: TriRLCEnv) {
                 error: { type: 'api_error', message: msg },
               }));
             }
+            // ── A4 轮界登记（SSE 分支·成功/失败统一收尾）：会话锚+turnBoundaryAt 进
+            // A1 会话表（键=daemon: 前缀不入 roster 投影）+触发观测 cb。
+            try {
+              getSeatSessionManager().sessionStore.checkTurnBoundary(`daemon:${sessionId}`, { sessionId });
+            } catch { /* 会话表登记失败不阻断 SSE 收尾 */ }
             res.end();
             return;
           }
@@ -3182,8 +3206,8 @@ export function createTriRLCApp(env: TriRLCEnv) {
           }
           // ── Session auto-save (Anthropic JSON mode) ──
           // Persist the full conversation for recovery after abnormal interruption.
+          // A4：sessionId 改用 loop 起手前生成值（同 id 贯穿 history 档+db 键·零行为差）。
           try {
-            const sessionId = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
             sessionStore.createSession({
               id: sessionId,
               model,
@@ -3221,6 +3245,14 @@ export function createTriRLCApp(env: TriRLCEnv) {
           } catch (saveErr) {
             console.warn('[trirlc:session] failed to save session:', (saveErr as Error).message);
           }
+
+          // ── A4 轮界登记（A1 会话表联动·「钩子接会话表」闭环）：请求级轮界=终态——
+          // 会话锚+turnBoundaryAt 进会话表（getSessionMeta/listSessions 读面可查；
+          // 键=daemon: 前缀不入 roster 投影·state() 按 roster map 零涉）；触发本轮
+          // registerTurnBoundary 注册的观测 cb。供给器未接线=不翻转（A1 保护形）。
+          try {
+            getSeatSessionManager().sessionStore.checkTurnBoundary(`daemon:${sessionId}`, { sessionId });
+          } catch { /* 会话表登记失败不阻断应答收尾 */ }
 
           return;
         }
@@ -4072,6 +4104,12 @@ export function createTriRLCApp(env: TriRLCEnv) {
             const toolStartTimes = new Map<string, number>();
 
             const taskSessionRules = buildSessionPermissionRules();
+            // ── A4（增补五）：tasks/submit 路径接 session-history JSONL 增量钩子——
+            // sessionId=entry.sessionId（submit 时生成·贯穿 db 键/history 档/轮界登记）
+            // + 轮界钩 cb 注册（A1 registerTurnBoundary 位·观测留痕形）。
+            getSeatSessionManager().sessionStore.registerTurnBoundary(sessionId, (ev) => {
+              console.log(`[a4:turn-boundary] tasks/submit session=${ev.sessionId} changed=${ev.configVersionChanged} at=${ev.turnBoundaryAt}`);
+            });
             eventLoop: for await (const event of runCompactingAgentLoop({
               model: entry.model,
               systemPrompt,
@@ -4079,6 +4117,13 @@ export function createTriRLCApp(env: TriRLCEnv) {
               maxTurns: 25,
               tier: 'main',
               cwd,
+              // A4（增补五·「接线也得接」）：loop 新增消息实时落 JSONL 档（种子不入档·
+              // task_done 全量 flush 互补）；档与席位族同 projects root（resume 链全域可读）。
+              history: {
+                store: daemonHistoryStore,
+                sessionId,
+                cwd,
+              } satisfies SessionHistoryHook,
               permissionMode: _defaultPermissionMode as PermissionMode,
               permissionRules: taskSessionRules.length > 0 ? taskSessionRules : undefined,
               additionalDirectories: _cliAdditionalDirs.length > 0 ? _cliAdditionalDirs : undefined,
@@ -4377,6 +4422,12 @@ export function createTriRLCApp(env: TriRLCEnv) {
               // ignore
             }
           }
+
+          // ── A4 轮界登记（A1 会话表联动·成功/失败统一收尾）：会话锚+turnBoundaryAt
+          // 进会话表（键=daemon: 前缀不入 roster 投影）+触发观测 cb。
+          try {
+            getSeatSessionManager().sessionStore.checkTurnBoundary(`daemon:${sessionId}`, { sessionId });
+          } catch { /* 会话表登记失败不阻断 SSE 收尾 */ }
 
           // Cleanup
           res.end();
