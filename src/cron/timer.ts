@@ -301,8 +301,11 @@ async function executeCommand(command: string, cwd: string): Promise<JobExecutio
       child.kill("SIGKILL");
       resolve({ status: "timeout", error: `command timed out (${DEFAULT_JOB_TIMEOUT_MS}ms): ${err || out}` });
     }, DEFAULT_JOB_TIMEOUT_MS);
-    child.stdout.on("data", (d) => { out += d.toString(); });
-    child.stderr.on("data", (d) => { err += d.toString(); });
+    // 显式 utf-8 解码（CTO 2026-12-23 RLC 编码双点修①：子进程输出读回面禁裸 toString()。
+    // 注记：cmd.exe 控制台程序输出码页可为 OEM/CP936——job command 面输出中文时仍可能
+    // 错位，本行只显式化解码语义；控制台码页错位属读侧环境面，非 node 可单侧根治）。
+    child.stdout.on("data", (d) => { out += d.toString("utf-8"); });
+    child.stderr.on("data", (d) => { err += d.toString("utf-8"); });
     child.on("error", (e) => {
       if (settled) return;
       settled = true;

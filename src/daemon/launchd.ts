@@ -110,8 +110,8 @@ function execLaunchctl(args: string[]): Promise<{ code: number; stdout: string; 
     });
     var stdout = "";
     var stderr = "";
-    child.stdout?.on("data", function (d: Buffer) { stdout += d.toString(); });
-    child.stderr?.on("data", function (d: Buffer) { stderr += d.toString(); });
+    child.stdout?.on("data", function (d: Buffer) { stdout += d.toString("utf-8"); });  // 显式 utf-8（2026-12-23 编码修）
+    child.stderr?.on("data", function (d: Buffer) { stderr += d.toString("utf-8"); });
     child.on("close", function (code) { resolve({ code: code ?? 1, stdout: stdout, stderr: stderr }); });
     child.on("error", function (err) { resolve({ code: 1, stdout: stdout, stderr: err.message }); });
   });

@@ -175,7 +175,8 @@ function loadRoster(): SeatDefinition[] {
       if (Array.isArray(doc.seats) && doc.seats.length > 0) return doc.seats;
     } catch { /* fallthrough → rewrite default */ }
   }
-  writeFileSync(p, JSON.stringify({ version: 1, description: 'R 本地域 14 席名册（trirlc chat 常驻形·M4.5）', seats: DEFAULT_SEATS }, null, 2) + '\n');
+  // 显式 utf-8（CTO 2026-12-23 RLC 编码双点修①：含中文文案的落盘面一律显式 encoding）
+  writeFileSync(p, JSON.stringify({ version: 1, description: 'R 本地域 14 席名册（trirlc chat 常驻形·M4.5）', seats: DEFAULT_SEATS }, null, 2) + '\n', 'utf-8');
   return DEFAULT_SEATS;
 }
 
@@ -539,7 +540,8 @@ export class SeatSessionManager {
       const waiter: TurnWaiter = { turnId, origin, startedAt: new Date().toISOString(), resolve, timer: undefined as unknown as NodeJS.Timeout, settled: false };
       waiter.timer = setTimeout(() => onTurnTimeout(proc!, waiter, timeoutMs), timeoutMs);
       proc.busyTurn = waiter; // BN1③（T-03）：本轮唯一绑定
-      proc.child.stdin.write(envelope);
+      // 显式字节形（CTO 2026-12-23 RLC 编码双点修①：stdin 传递链禁依赖默认编码——UTF-8 字节直写）
+      proc.child.stdin.write(Buffer.from(envelope, 'utf-8'));
       this.emitSeatEvent(seat, {
         type: 'message', origin, role: 'user', content: message,
         sessionId: proc.sessionId, turnId,
@@ -577,11 +579,11 @@ const INTERRUPT_GRACE_MS = 5_000;
 export function onTurnTimeout(proc: SeatProc, waiter: TurnWaiter, timeoutMs: number, graceMs: number = INTERRUPT_GRACE_MS): void {
   if (proc.busyTurn !== waiter || waiter.settled) return;
   try {
-    proc.child.stdin.write(JSON.stringify({
+    proc.child.stdin.write(Buffer.from(JSON.stringify({
       type: 'control_request',
       request_id: waiter.turnId,
       request: { subtype: 'interrupt' },
-    }) + '\n');
+    }) + '\n', 'utf-8'));
   } catch { /* stdin 已闭→宽限 kill 兜底 */ }
   waiter.graceTimer = setTimeout(() => {
     if (proc.busyTurn !== waiter || waiter.settled) return;

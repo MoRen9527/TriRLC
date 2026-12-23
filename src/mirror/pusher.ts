@@ -137,7 +137,7 @@ function postMirror(
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => {
           try {
-            const data = JSON.parse(Buffer.concat(chunks).toString());
+            const data = JSON.parse(Buffer.concat(chunks).toString('utf-8'));  // 显式 utf-8（2026-12-23 编码修）
             if (data.ok === true) {
               resolve();
             } else {

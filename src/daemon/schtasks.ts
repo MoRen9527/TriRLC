@@ -77,8 +77,8 @@ function execSchtasks(args: string[]): Promise<{ code: number; stdout: string; s
     });
     let stdout = "";
     let stderr = "";
-    child.stdout?.on("data", (d: Buffer) => { stdout += d.toString(); });
-    child.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
+    child.stdout?.on("data", (d: Buffer) => { stdout += d.toString("utf-8"); });  // 显式 utf-8（2026-12-23 编码修·注记：schtasks.exe 输出码页=OEM/CP936 时中文仍错位，属读侧环境面）
+    child.stderr?.on("data", (d: Buffer) => { stderr += d.toString("utf-8"); });
     child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
     child.on("error", (err) => resolve({ code: 1, stdout, stderr: err.message }));
   });

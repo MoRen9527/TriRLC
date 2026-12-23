@@ -1288,7 +1288,7 @@ export function postHeartbeat(baseUrl: string, hb: {
           if (st === 404) { fail('endpoint-missing (HTTP 404)'); settle(false); return; }
           if (st < 200 || st >= 300) { fail(`http-${st}`); settle(false); return; }
           try {
-            const data = JSON.parse(Buffer.concat(chunks).toString());
+            const data = JSON.parse(Buffer.concat(chunks).toString('utf-8'));  // 显式 utf-8（2026-12-23 编码修）
             if (data.ok === true) { settle(true); return; }
             fail('business-reject (2xx ok!=true)');
             settle(false);
@@ -1346,7 +1346,7 @@ async function postReplay(
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => {
           try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString()));
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));  // 显式 utf-8（2026-12-23 编码修）
           } catch {
             reject(new Error('invalid replay response'));
           }
@@ -1565,6 +1565,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
   const dem041Jsonl = dem041Gate.enabled
     ? new SessionJsonlWriter({ root: join(env.dataDir, 'session-logs'), slug: projectSlugFromCwd(env.cwd) })
     : null;
+  console.log(`[dem041] dual-write gate enabled=${dem041Gate.enabled} writer=${dem041Jsonl !== null} root=${dem041Jsonl ? dem041Jsonl.filePathFor('') : 'n/a'} dataDir=${env.dataDir}`);
   const dem041Sink = makeDualSink(
     {
       createSession(s: any) { sessionStore.createSession(s); },

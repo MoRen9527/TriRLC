@@ -112,7 +112,8 @@ class FileKeyStorage implements KeyStorage {
         mkdirSync(dir, { recursive: true });
         chmodSync(dir, 0o700);
       }
-      writeFileSync(this.filePath, JSON.stringify(cache, null, 2), { mode: 0o600 });
+      // 显式 utf-8（CTO 2026-12-23 RLC 编码双点修①：落盘面一律显式 encoding，不依赖 node 默认）
+      writeFileSync(this.filePath, JSON.stringify(cache, null, 2), { mode: 0o600, encoding: 'utf-8' });
       // chmod on Windows is a no-op for S_IRUSR|S_IWUSR, but it's a best-effort call
     } catch (err) {
       console.error('[trirlc:keys] failed to write key cache:', err instanceof Error ? err.message : String(err));

@@ -49,7 +49,8 @@ export function installCrashHandlers(
     }
     // 同步落盘（crash 时 async 写会被 exit 截断）；append 失败降级 console 防递归。
     try {
-      appendFileSync(logPath, JSON.stringify(line) + '\n');
+      // 显式 utf-8（CTO 2026-12-23 RLC 编码双点修①：落盘面一律显式 encoding）
+      appendFileSync(logPath, JSON.stringify(line) + '\n', 'utf-8');
     } catch (writeErr) {
       console.error(
         '[trirlc] crash.log append failed:',

@@ -24,7 +24,8 @@ function tmpDataDir(): string {
 function fakeProc(seat = 'r-fsd'): any {
   const proc: any = {
     child: {
-      stdin: { writes: [] as string[], write(chunk: string) { this.writes.push(chunk); } },
+      // 2026-12-23 编码修随改：write 入参按真实接口收 string|Buffer（UTF-8 字节形）
+      stdin: { writes: [] as (string | Buffer)[], write(chunk: string | Buffer) { this.writes.push(chunk); } },
       kill: () => { proc._killed = true; }, // kill spy 挂 proc 实例（跨案零污染）
       exitCode: null, // 运行中形（非 null=已退出会被 deliver 判 spawnSeat 真 spawn）
       killed: false,
@@ -132,7 +133,10 @@ test('BN1④ T-04 超时梯：interrupt 帧写入→宽限无 result→kill+显�
     onTurnTimeout(proc, waiter, 300_000, 60); // graceMs=60ms（测试形）
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(proc.child.stdin.writes.length, 1, '超时应先写 interrupt 帧');
-    const frame = JSON.parse(proc.child.stdin.writes[0].trim());
+    // 2026-12-23 编码修随改：stdin.write 入参从 string 升为 Buffer（UTF-8 字节形）——桩按真实接口适配
+    const raw = proc.child.stdin.writes[0];
+    const frameText = typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf-8');
+    const frame = JSON.parse(frameText.trim());
     assert.equal(frame.type, 'control_request');
     assert.equal(frame.request.subtype, 'interrupt');
     assert.equal(results.length, 0, '宽限期内不结清');
