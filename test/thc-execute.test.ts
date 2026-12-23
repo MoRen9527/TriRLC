@@ -30,7 +30,7 @@ describe('P2.4 执行计划 — 命名会话（not-wired exit2 翻转判据）',
     if (p.kind === 'not-wired') { assert.equal(p.exitCode, 2); assert.ok(p.reason.includes('ghost-seat')); }
   });
 
-  it('外引擎分派（P2.5 首批）：dsh→external-engine dsh-text 计划形·claude-code/dsh-acp 保持 not-wired（三批剪裁）', () => {
+  it('外引擎分派（P2.5 三批）：dsh→dsh-text·dsh-acp→acp-jsonrpc 计划形（profile 缺省派生）·claude-code 保持 not-wired（次批）', () => {
     // 首批落：dsh→external-engine（protocol dsh-text·单发 boot 形·bin 解析链）
     const dsh = named(['-n', 'r-cos', '-c', 'dsh']);
     assert.equal(dsh.kind, 'external-engine');
@@ -40,14 +40,25 @@ describe('P2.4 执行计划 — 命名会话（not-wired exit2 翻转判据）',
       assert.ok(dsh.argv.includes('--profile') && dsh.argv.includes('headless'), 'boot 形 argv（TriRMC 现役实锚照落）');
       assert.ok(['env', 'path', 'unresolved'].includes(dsh.binSource));
     }
-    // 次批/三批：not-wired 保持（可测判据·剪裁原文）
-    for (const argv of [['-n', 'r-cos', '-c', 'claude-code'], ['-n', 'r-cos', '-c', 'dsh-acp', '--profile', 'acp-r-cos']]) {
-      const p = named(argv);
-      assert.equal(p.kind, 'not-wired');
-      if (p.kind === 'not-wired') {
-        assert.equal(p.exitCode, 2);
-        assert.match(p.reason, /三批剪裁/);
-      }
+    // 三批落：dsh-acp→external-engine（acp-jsonrpc·profile 显式或缺省 acp-<seat> 派生）
+    const acpExplicit = named(['-n', 'r-cos', '-c', 'dsh-acp', '--profile', 'acp-r-cos']);
+    assert.equal(acpExplicit.kind, 'external-engine');
+    if (acpExplicit.kind === 'external-engine') {
+      assert.equal(acpExplicit.protocol, 'acp-jsonrpc');
+      assert.equal(acpExplicit.engine, 'dsh-acp');
+      assert.ok(acpExplicit.argv.includes('acp-r-cos'), 'profile 显式传');
+    }
+    // parse 层判定矩阵（P2.1 现役判据）：-c dsh-acp 强制 --profile——缺省派生面在计划形
+    // 留防御形（cmd.profile ?? acp-<seat>）但 parse 已拒·真值面=拒断言
+    const rNoProfile = parseThcArgs(['-n', 'r-cto', '-c', 'dsh-acp']);
+    assert.equal(rNoProfile.ok, false, 'parse 强制 --profile（P2.1 判定矩阵）');
+    if (!rNoProfile.ok) assert.match(rNoProfile.reason, /profile/);
+    // 次批：claude-code not-wired 保持（可测判据）
+    const cc = named(['-n', 'r-cos', '-c', 'claude-code']);
+    assert.equal(cc.kind, 'not-wired');
+    if (cc.kind === 'not-wired') {
+      assert.equal(cc.exitCode, 2);
+      assert.match(cc.reason, /次批/);
     }
   });
 

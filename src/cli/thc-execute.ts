@@ -73,9 +73,26 @@ export function planNamedSession(
       : `seat session opened (thc -n ${cmd.seat})`;
     return planDshTextEngine(cmd, task);
   }
+  if (cmd.engine === 'dsh-acp') {
+    // P2.5 三批（CTO 定形卷 2026-12-24）：acp-jsonrpc 面=stdio 常驻子进程计划形——
+    // dsh --profile acp-<seat>（v3 §2.6 示例形·--profile 显式传或缺省 acp-<seat> 派生）；
+    // 帧层消费=TriCode acp-client 抽包面（@tricompany/protocol-adapter 第二批续抽·执行
+    // 分派=cli-thc 薄执行层窗同批）——本计划形=接口位完备可测（bin 解析链同 dsh 面）。
+    const profile = cmd.profile ?? `acp-${cmd.seat}`;
+    const { bin, source } = resolveExternalBin('dsh-acp');
+    return {
+      kind: 'external-engine',
+      engine: 'dsh-acp',
+      protocol: 'acp-jsonrpc',
+      bin,
+      binSource: source,
+      argv: [bin, '--profile', profile],
+      label: `external dsh-acp stdio (${cmd.seat}·profile ${profile})`,
+    };
+  }
   if (cmd.engine !== 'thc') {
-    // P2.5 三批剪裁：claude-code=次批·dsh-acp=三批——not-wired 保持（可测判据）
-    return { kind: 'not-wired', reason: `engine ${cmd.engine} adapter pending（P2.5 三批剪裁：claude-code 次批·dsh-acp 三批）`, exitCode: 2 };
+    // P2.5 三批剪裁：claude-code=次批——not-wired 保持（可测判据）
+    return { kind: 'not-wired', reason: `engine ${cmd.engine} adapter pending（P2.5 三批剪裁：claude-code 次批）`, exitCode: 2 };
   }
   const agent = rosterAgentOf(cmd.seat);
   if (!agent) {
