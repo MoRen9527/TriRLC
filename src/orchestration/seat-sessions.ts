@@ -20,6 +20,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { SessionHistoryStore } from '@tricompany/agent-core';
+import { SeatSessionStore, type SessionMeta, type SessionModelProfile } from './seat-session-store.js';
 
 export interface SeatDefinition {
   seat: string;
@@ -46,6 +47,10 @@ export interface SeatRuntimeState {
   lastReplyAt?: string;
   restarts: number;
   lastError?: string;
+  // ── A1 会话字段组投影（CTO 定形卷 fbb354db5 §二·真源=SeatSessionStore 单向投影禁回写）──
+  configVersion?: string;
+  modelProfile?: SessionModelProfile;
+  turnBoundaryAt?: string;
 }
 
 /** attach 消息来源：daemon=holder/TOS 投递；tui=本 TUI；system=席回复/系统事件。 */
@@ -199,6 +204,28 @@ export class SeatSessionManager {
   private journal = new MessageJournalIndex(dataDir());
   private rosterCache: SeatDefinition[] | null = null;
   private subscribers = new Map<string, Set<SeatEventListener>>();
+  // ── A1 会话表（CTO 定形卷 fbb354db5·单飞锁照用不引第二把锁 §五）──
+  /** 会话表唯一态面（字段组 {sessionId, configVersion, modelProfile, turnBoundaryAt}·
+   * 内存态不落盘本体·transcript 归 SessionHistoryStore 两分）。 */
+  readonly sessionStore = new SeatSessionStore();
+  /** A3① 段接线位：daemon configVersion 供给器（增补十六 D2·key-cache sha256[:16] 非密字段）。
+   * 缺省未接线=轮界不进入比较不翻转（保护形）。 */
+  configVersionProvider?: () => string | undefined;
+  /** 增补十九接线位：席级 profile 解析器（席级叠加·试点 openai）。
+   * 缺省未接线=版本差时保留旧 profile（refreshed:false）。 */
+  profileResolver?: (seat: string, def: SeatDefinition) => SessionModelProfile | undefined;
+
+  /** A1 块②轮界检查（turn runner 薄钩·定形卷 §四）：deliver 真受理点调用（journal 幂等
+   * 查重之后=重投不算轮界·单飞拒路径不触）。检查自身失败不阻断投递主链。 */
+  private runTurnBoundaryCheck(seat: string, proc: SeatProc): void {
+    try {
+      this.sessionStore.checkTurnBoundary(seat, {
+        sessionId: proc.sessionId,
+        daemonConfigVersion: this.configVersionProvider?.(),
+        resolveProfile: this.profileResolver ? () => this.profileResolver!(seat, proc.def) : undefined,
+      });
+    } catch { /* 轮界检查失败不阻断 deliver（会话主链零染·同钩子纪律） */ }
+  }
 
   roster(): SeatDefinition[] {
     if (!this.rosterCache) this.rosterCache = loadRoster();
@@ -292,8 +319,19 @@ export class SeatSessionManager {
   state(): SeatRuntimeState[] {
     return this.roster().map((def) => {
       const p = this.procs.get(def.seat);
+      const meta: SessionMeta | undefined = this.sessionStore.get(def.seat);
+      const sessionFields = {
+        ...(meta?.configVersion !== undefined ? { configVersion: meta.configVersion } : {}),
+        ...(meta?.modelProfile !== undefined ? { modelProfile: meta.modelProfile } : {}),
+        ...(meta?.turnBoundaryAt !== undefined ? { turnBoundaryAt: meta.turnBoundaryAt } : {}),
+      };
       if (!p || p.child.exitCode !== null || p.child.killed) {
-        return { seat: def.seat, agent: def.agent, status: 'stopped' as const, sessionId: p?.sessionId, restarts: p?.restarts ?? 0, lastError: p?.lastError };
+        return {
+          seat: def.seat, agent: def.agent, status: 'stopped' as const,
+          sessionId: p?.sessionId ?? meta?.sessionId,
+          restarts: p?.restarts ?? 0, lastError: p?.lastError,
+          ...sessionFields,
+        };
       }
       return {
         seat: def.seat,
@@ -305,6 +343,7 @@ export class SeatSessionManager {
         lastReplyAt: p.lastReplyAt,
         restarts: p.restarts,
         lastError: p.lastError,
+        ...sessionFields,
       };
     });
   }
@@ -357,6 +396,10 @@ export class SeatSessionManager {
     if (obj.type === 'system' && parsed.frame.type === 'system') {
       proc.sessionId = parsed.frame.session_id;
       persistSessionId(def.seat, parsed.frame.session_id); // BN1①：sessionId 落盘续档
+      // A1：会话锚落定即同步会话表（store.sessionId=resume 锚读面同源·A4 钩按 sessionId
+      // 注册须在会话建立后立即可查——不等下一轮轮界）。
+      const existingMeta = this.sessionStore.get(def.seat);
+      this.sessionStore.set(def.seat, { ...(existingMeta ?? {}), sessionId: parsed.frame.session_id });
       this.emitSeatEvent(def.seat, { type: 'session', origin: 'system', role: 'system', sessionId: parsed.frame.session_id });
       return;
     }
@@ -545,6 +588,10 @@ export class SeatSessionManager {
       this.journal.record(dataDir(), { from: origin, to: seat, summary: message.slice(0, 120), message_id: messageId, outcome: 'duplicate_suppressed' });
       return { ok: false, reply: '', sessionId: proc.sessionId, error: `duplicate_message_id:${messageId}` };
     }
+    // ── A1 轮界检查点（定形卷 fbb354db5 §三·轮界快照）：过幂等查重=真受理新轮——
+    // 此处一次 configVersion 内存比较（供给器缺省未接线=零行为）；轮内恒定由结构保证
+    // （本检查点为本 store 唯一调用入口·轮中无被动触发）。重投不算轮界（查重已前置）。
+    this.runTurnBoundaryCheck(seat, proc);
     // P1.1 seat contract：下行 user envelope 经 contract 构造（schema 正形·1.1.0 增 message_id 全链）
     const envelope = buildUserEnvelope(message, proc.sessionId ?? '', messageId);
     this.journal.record(dataDir(), { from: origin, to: seat, summary: message.slice(0, 120), message_id: messageId, outcome: 'delivered' });

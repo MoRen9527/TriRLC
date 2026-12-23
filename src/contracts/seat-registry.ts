@@ -5,6 +5,7 @@
 // live 判定：status=running 且 pid 存活（process.kill(pid, 0) 信号探针——ESRCH=死）。
 
 import type { SeatRuntimeState } from '../orchestration/seat-sessions.js';
+import type { SessionModelProfile } from '../orchestration/seat-session-store.js';
 
 export interface SeatRegistryEntry {
   seat: string;
@@ -22,6 +23,11 @@ export interface SeatRegistryEntry {
   lastReplyAt?: string;
   restarts: number;
   lastError?: string;
+  // ── A1 会话字段组（CTO 定形卷 fbb354db5 §二读面投影·registry=读面单向禁回写；
+  // keyRef=键引用名非值面·D-46 值面零入投影）──
+  configVersion?: string;
+  modelProfile?: SessionModelProfile;
+  turnBoundaryAt?: string;
 }
 
 export interface SeatRegistrySnapshot {
@@ -66,10 +72,13 @@ export function buildSeatRegistrySnapshot(input: RegistryProjectionInput, genera
       ...(s.lastReplyAt !== undefined ? { lastReplyAt: s.lastReplyAt } : {}),
       restarts: s.restarts,
       ...(s.lastError !== undefined ? { lastError: s.lastError } : {}),
+      ...(s.configVersion !== undefined ? { configVersion: s.configVersion } : {}),
+      ...(s.modelProfile !== undefined ? { modelProfile: s.modelProfile } : {}),
+      ...(s.turnBoundaryAt !== undefined ? { turnBoundaryAt: s.turnBoundaryAt } : {}),
     };
   });
   return {
-    registryVersion: '1.0.0',
+    registryVersion: '1.1.0', // A1：会话字段组投影（可选字段向后兼容·minor bump·FSD 签 2026-12-24）
     generatedAt,
     total: seats.length,
     running: seats.filter((s) => s.status === 'running').length,
