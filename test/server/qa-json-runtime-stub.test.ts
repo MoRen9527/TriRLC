@@ -10,7 +10,7 @@
 //      ("Hello " and "world") followed by [DONE], modeling what the real
 //      DeepSeek API sends. agentLoop internally calls DeepSeekProvider.stream
 //      which consumes this stub.
-//   2. Point DEEPSEEK_BASE_URL at the stub; provide a dummy DEEPSEEK_API_KEY.
+//   2. Point DEEPSEEK_ANTHROPIC_BASE_URL at the stub; provide a dummy DEEPSEEK_API_KEY.
 //   3. Boot createTriRLCApp on an ephemeral port and hit:
 //        B. POST /v1/messages (stream:false)   — Anthropic JSON
 //        D. POST /chat/completions (stream:false) — OpenAI JSON
@@ -32,13 +32,16 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// ── Stub DeepSeek backend ──
-// Streams: two content chunks then [DONE]. Reproduces real DeepSeek SSE shape.
-
+// ── Stub 上游模型端点（QA-B/D 回修 2026-12-24·CTO 裁准照 a4-session-history-hook 示范形）──
+// 现役实锚：TriModel deepseek 走 Anthropic 兼容端点（anthropic-proxy.ts:43·
+// DEEPSEEK_ANTHROPIC_BASE_URL）——旧 OpenAI chunk 形 stub+DEEPSEEK_BASE_URL 键与现役
+// 协议不匹配（请求穿透 stub 打真 API 401=两测既有 fail 根因）。改 Anthropic Messages
+// SSE 真形：两 text_delta 块合成 "Hello world"+end_turn 终态。
 function startDeepSeekStub(): Promise<Server> {
   return new Promise((resolve) => {
     const server = createHttpServer((req, res) => {
-      if (req.method !== 'POST' || !req.url?.includes('/chat/completions')) {
+      // 宽路径（Anthropic 兼容端点路径形随 TriModel 拼接·不精确滤——响应形即真值面）
+      if (req.method !== 'POST') {
         res.writeHead(404);
         res.end();
         return;
@@ -50,13 +53,16 @@ function startDeepSeekStub(): Promise<Server> {
           'content-type': 'text/event-stream',
           'cache-control': 'no-cache',
         });
-        // Chunk 1: "Hello "
-        res.write('data: {"id":"stub-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello "},"finish_reason":null}]}\n\n');
-        // Chunk 2: "world"
-        res.write('data: {"id":"stub-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"world"},"finish_reason":null}]}\n\n');
-        // Final chunk with finish_reason + usage
-        res.write('data: {"id":"stub-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}\n\n');
-        res.write('data: [DONE]\n\n');
+        res.write('event: message_start\ndata: {"type":"message_start","message":{"id":"msg_qa","type":"message","role":"assistant","content":[],"model":"deepseek-chat","usage":{"input_tokens":5,"output_tokens":0}}}\n\n');
+        // Delta 1: "Hello "
+        res.write('event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n');
+        res.write('event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello "}}\n\n');
+        // Delta 2: "world"
+        res.write('event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"world"}}\n\n');
+        // Final: stop + usage
+        res.write('event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n');
+        res.write('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}}\n\n');
+        res.write('event: message_stop\ndata: {"type":"message_stop"}\n\n');
         res.end();
       });
     });
@@ -84,7 +90,7 @@ const TEST_INTERNAL_TOKEN = 'qa-stub-internal-token';
 // Save env so we can restore.
 const SAVED_ENV = {
   DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
-  DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL,
+  DEEPSEEK_ANTHROPIC_BASE_URL: process.env.DEEPSEEK_ANTHROPIC_BASE_URL,
   TRIMODEL_API_TOKEN: process.env.TRIMODEL_API_TOKEN,
   TRILC_PORT: process.env.TRILC_PORT,
   TRILC_DATA_DIR: process.env.TRILC_DATA_DIR,
@@ -103,7 +109,8 @@ before(async () => {
 
   // Configure env to use stub.
   process.env.DEEPSEEK_API_KEY = 'qa-stub-key';
-  process.env.DEEPSEEK_BASE_URL = `http://127.0.0.1:${stubPort}`;
+  // TriModel deepseek 现役走 Anthropic 兼容端点（anthropic-proxy.ts:43·QA-B/D 回修对表）
+  process.env.DEEPSEEK_ANTHROPIC_BASE_URL = `http://127.0.0.1:${stubPort}`;
   // Avoid hitting real TriModel API for keys — disable token + use local dataDir
   // so even if a cache file exists, it's empty.
   delete process.env.TRIMODEL_API_TOKEN;

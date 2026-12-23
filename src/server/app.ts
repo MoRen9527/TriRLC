@@ -2967,7 +2967,9 @@ export function createTriRLCApp(env: TriRLCEnv) {
           // session-history JSONL 档名 + sessions.db 键）+ 轮界钩 cb 注册（观测留痕形·
           // A1 会话表 registerTurnBoundary 位·cb 抛错隔离由 store 保）。
           const sessionId = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-          getSeatSessionManager().sessionStore.registerTurnBoundary(sessionId, (ev) => {
+          // QA-B/D 回修随带（CTO 84994749d 点名）：观测 cb 单请求生命周期——取退订函数
+          // （轮界触发后即退订·防 hooks Map 随请求量缓增轻内存漏形）。
+          const unsubA4Boundary = getSeatSessionManager().sessionStore.registerTurnBoundary(sessionId, (ev) => {
             console.log(`[a4:turn-boundary] /v1/messages session=${ev.sessionId} changed=${ev.configVersionChanged} at=${ev.turnBoundaryAt}`);
           });
 
@@ -3052,6 +3054,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
             try {
               getSeatSessionManager().sessionStore.checkTurnBoundary(`daemon:${sessionId}`, { sessionId });
             } catch { /* 会话表登记失败不阻断 SSE 收尾 */ }
+            try { unsubA4Boundary(); } catch { /* 退订幂等零阻断 */ }
             res.end();
             return;
           }
@@ -3183,6 +3186,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           try {
             getSeatSessionManager().sessionStore.checkTurnBoundary(`daemon:${sessionId}`, { sessionId });
           } catch { /* 会话表登记失败不阻断应答收尾 */ }
+          try { unsubA4Boundary(); } catch { /* 退订幂等零阻断 */ }
 
           return;
         }
@@ -3977,6 +3981,16 @@ export function createTriRLCApp(env: TriRLCEnv) {
           // S7: Publish task:running for mirror pusher
           publish({ type: 'task:running', taskId: sessionId });
 
+          // ── A4（增补五）：tasks/submit 路径接 session-history JSONL 增量钩子——
+          // sessionId=entry.sessionId（submit 时生成·贯穿 db 键/history 档/轮界登记）
+          // + 轮界钩 cb 注册（A1 registerTurnBoundary 位·观测留痕形）。
+          // QA-B/D 回修随带：同退订形（单请求生命周期·轮界触发后即退订·防 hooks Map
+          // 随请求量缓增轻内存漏形）——声明于 try 外=收尾退订同作用域（异常路径漏退订
+          // 残余小量可容·毕报注记）。
+          const unsubA4Task = getSeatSessionManager().sessionStore.registerTurnBoundary(sessionId, (ev) => {
+            console.log(`[a4:turn-boundary] tasks/submit session=${ev.sessionId} changed=${ev.configVersionChanged} at=${ev.turnBoundaryAt}`);
+          });
+
           // Build agentLoop options from task entry
           const cwd = entry.context.workspaceRoot || env.cwd;
           const messages: Message[] = [{ role: 'user', content: entry.message }];
@@ -4034,12 +4048,6 @@ export function createTriRLCApp(env: TriRLCEnv) {
             const toolStartTimes = new Map<string, number>();
 
             const taskSessionRules = buildSessionPermissionRules();
-            // ── A4（增补五）：tasks/submit 路径接 session-history JSONL 增量钩子——
-            // sessionId=entry.sessionId（submit 时生成·贯穿 db 键/history 档/轮界登记）
-            // + 轮界钩 cb 注册（A1 registerTurnBoundary 位·观测留痕形）。
-            getSeatSessionManager().sessionStore.registerTurnBoundary(sessionId, (ev) => {
-              console.log(`[a4:turn-boundary] tasks/submit session=${ev.sessionId} changed=${ev.configVersionChanged} at=${ev.turnBoundaryAt}`);
-            });
             eventLoop: for await (const event of runCompactingAgentLoop({
               model: entry.model,
               systemPrompt,
@@ -4358,6 +4366,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
           try {
             getSeatSessionManager().sessionStore.checkTurnBoundary(`daemon:${sessionId}`, { sessionId });
           } catch { /* 会话表登记失败不阻断 SSE 收尾 */ }
+          try { unsubA4Task(); } catch { /* 退订幂等零阻断 */ }
 
           // Cleanup
           res.end();
