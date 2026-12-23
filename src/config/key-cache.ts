@@ -466,7 +466,8 @@ export function computeConfigVersion(cache: KeyCache): string {
   return createHash('sha256').update(canonical, 'utf-8').digest('hex').slice(0, 16);
 }
 
-export function getKeyCache(): KeyCache | null {  if (!_keyCache) return null;
+export function getKeyCache(): KeyCache | null {
+  if (!_keyCache) return null;
   // TK-017-fix: expired cache is still usable as fallback when TriModel is offline.
   // Only return null if cache is excessively stale (>7 days past expiry).
   // The design intent: TriModel provides keys online; trirlc works offline with cache.
