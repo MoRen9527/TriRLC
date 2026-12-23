@@ -17,7 +17,7 @@ import assert from 'node:assert';
 import {
   agentEventsToAnthropicSSE,
   // formatSSELine is not needed for in-memory capture
-} from '../../src/server/anthropic-stream.js';
+} from '../../packages/protocol-adapter/dist/index.js';
 import { agentEventsToOpenAISSE } from '../../src/server/openai-stream.js';
 import type { AgentEvent } from '@tricompany/agent-core';
 

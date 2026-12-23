@@ -16,7 +16,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
-import { agentEventsToAnthropicSSE } from '../../src/server/anthropic-stream.js';
+import { agentEventsToAnthropicSSE } from '../../packages/protocol-adapter/dist/index.js';
 import { agentEventsToOpenAISSE } from '../../src/server/openai-stream.js';
 import type { AgentEvent } from '@tricompany/agent-core';
 

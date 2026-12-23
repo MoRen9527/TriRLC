@@ -51,7 +51,8 @@
     "yaml": "^2.9.0",
     "yoga-layout": "npm:yoga-layout-prebuilt@^1.10.0",
     "yoga-layout-prebuilt": "^1.10.0",
-    "@tricompany/local-runtime": "file:../TriLocalRuntime"
+    "@tricompany/local-runtime": "file:../TriLocalRuntime",
+    "@tricompany/protocol-adapter": "file:packages/protocol-adapter"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

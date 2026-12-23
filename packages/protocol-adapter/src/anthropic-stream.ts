@@ -1,4 +1,4 @@
-// ── AgentEvent → Anthropic SSE stream converter ──
+// ── DEM-055 A2 拆包注记：原体自 TriRLC src/server/anthropic-stream.ts 整文件迁入// （2026-12-24·零行为变更·TriRLC 侧改从 @tricompany/protocol-adapter import）──// ── AgentEvent → Anthropic SSE stream converter ──
 // Converts agentLoop's AgentEvent stream to Anthropic Messages API SSE format.
 // The agentLoop handles the full tool-execution loop internally, so the
 // /v1/messages endpoint streams the complete interaction as a single response.

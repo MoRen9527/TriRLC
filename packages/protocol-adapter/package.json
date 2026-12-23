@@ -1,0 +1,32 @@
+{
+  "name": "@tricompany/protocol-adapter",
+  "version": "0.1.0",
+  "description": "Protocol adaptation layer (DEM-055 A2·batch 1 four anchored functions) — Anthropic/OpenAI wire conversion and harness options parsing, shared across hosts (TriRLC/TriModel/TriRMC candidates)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"test/*.test.mjs\""
+  },
+  "peerDependencies": {
+    "@tricompany/agent-core": ">=0.1.0",
+    "trimodel": ">=0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@tricompany/agent-core": { "optional": true },
+    "trimodel": { "optional": true }
+  },
+  "devDependencies": {
+    "@tricompany/agent-core": "file:../../../TriCompany/packages/agent-core",
+    "trimodel": "file:../../../TriModel",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.2"
+  }
+}

@@ -16,7 +16,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
-import { parseHarnessOptions, runHarnessAgentLoop } from '../../src/server/app.js';
+import { runHarnessAgentLoop } from '../../src/server/app.js';
+// A2 拆包随改：parseHarnessOptions 迁 @tricompany/protocol-adapter（原体逐字迁·零行为）
+import { parseHarnessOptions } from '../../packages/protocol-adapter/dist/index.js';
 import type { AgentEvent, AgentLoopOptions } from '@tricompany/agent-core';
 import type { Message } from 'trimodel';
 

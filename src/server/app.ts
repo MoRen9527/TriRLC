@@ -43,7 +43,10 @@ import { createModelClient } from 'trimodel';
 import { createEventQueue } from '../event-queue/index.js';
 import type { ReplayRequest, ReplayResponse } from '../event-queue/types.js';
 import { publish, localBus, type LocalBusEvent } from '../localbus/bus.js';
-import { agentEventsToAnthropicSSE, formatSSELine } from './anthropic-stream.js';
+// ── A2（DEM-055 批 2·增补三）：协议适配层独立包接线（首批四件实锚函数·原体逐字迁@tricompany/protocol-adapter·src/server/anthropic-stream.ts 已随迁删除）──
+import { agentEventsToAnthropicSSE, formatSSELine } from '@tricompany/protocol-adapter';
+import { convertAnthropicMessages, convertAnthropicTools, parseHarnessOptions } from '@tricompany/protocol-adapter';
+import type { AnthropicMessage, AnthropicContentBlock, AnthropicTool, HarnessOptions, TaskPlan, TaskPlanItem } from '@tricompany/protocol-adapter';
 import { agentEventsToOpenAISSE, formatOpenAISSE, OPENAI_SSE_DONE } from './openai-stream.js';
 import { registerShellExecTool, getDefaultSupervisor, cancelAllShellProcesses } from '../tools/shell-exec.js';
 import { createSessionStore } from '../session-store/index.js';
@@ -382,43 +385,9 @@ function buildPlanModeDeps(): AgentLoopDeps {
 // 并吞掉中间 loop_end（usage 聚合后合成唯一终态 loop_end）——与下方 C15
 // compacting 包装器的重启模式同构。
 
-/** task_plan 单条目（由 rmc_tick 等发送端构建）。 */
-export interface TaskPlanItem {
-  id: string;
-  description: string;
-  /** 'pending'（默认）| 'in_progress' | 'done' */
-  status?: string;
-}
-
-export interface TaskPlan {
-  items?: TaskPlanItem[];
-  /** 当前聚焦项 id */
-  currentFocus?: string;
-}
-
-/** TC-001 新增的可选请求字段（/v1/messages 与 /chat/completions 共用）。 */
-export interface HarnessOptions {
-  task_plan?: TaskPlan;
-  /** FR-2：模型 end_turn 时注入自查判定消息而非直接返回 */
-  continue_on_incomplete?: boolean;
-  /** FR-2：自定义判定提示（缺省用内置自查提示） */
-  incomplete_check_prompt?: string;
-  /** 判定注入次数上限（默认 4） */
-  continue_max_rounds?: number;
-  /** 兼容别名：等价 incomplete_check_prompt（优先级低于后者） */
-  continue_prompt?: string;
-  /** FR-3：每 N 轮注入进度 reminder（默认 10） */
-  progress_reminder_interval?: number;
-  /** FR-3：自定义 reminder 模板，支持 {turn}/{maxTurns}/{completedSteps} 占位 */
-  progress_reminder_template?: string;
-}
-
 const INCOMPLETE_CHECK_PROMPT =
   '你结束了回合但任务可能尚未完成。请自查：你的所有交付物是否已创建？所有 commit 是否已推送？'
   + '如果未完成，继续执行。如果确实完成，回复 DONE。';
-/** TC-s1 契约（task_plan 扁平数组形式）的内置英文自查判定提示（规格原文）。 */
-const TCS1_SELF_CHECK_PROMPT =
-  'Your turn ended but the task may not be complete. If not done, continue executing. If truly complete, reply exactly: DONE.';
 const PROGRESS_REMINDER_TEMPLATE =
   '[PROGRESS REMINDER] Turn {turn}/{maxTurns}. Your original task is still active.\n'
   + 'Completed steps this session: {completedSteps}.\n'
@@ -427,76 +396,6 @@ const PROGRESS_REMINDER_TEMPLATE =
 const DEFAULT_CONTINUE_MAX_ROUNDS = 4;
 const DEFAULT_PROGRESS_REMINDER_INTERVAL = 10;
 
-/**
- * 从请求体提取 harness 字段；一个都没有（或都无效）时返回 null —— 端点保持
- * 原生 agentLoop 行为，满足「全字段缺省零行为变化」。
- */
-export function parseHarnessOptions(body: unknown): HarnessOptions | null {
-  if (!body || typeof body !== 'object') return null;
-  const b = body as Record<string, unknown>;
-  const out: HarnessOptions = {};
-
-  // TC-s1 兼容：task_plan 同时接受扁平结构化数组形式 [ { id, description, status } ]
-  // 与 TC-001 对象包装形式 { items: [...] }，二者归一到同一 TaskPlan。
-  const tcs1FlatForm = Array.isArray(b.task_plan);
-  if (b.task_plan && typeof b.task_plan === 'object') {
-    const raw = b.task_plan as Record<string, unknown>;
-    const plan: TaskPlan = {};
-    const rawItems: unknown[] = tcs1FlatForm
-      ? b.task_plan as unknown[]
-      : Array.isArray(raw.items) ? raw.items : [];
-    if (rawItems.length > 0) {
-      plan.items = rawItems
-        .filter((it): it is Record<string, unknown> => !!it && typeof it === 'object')
-        .map((it) => ({
-          id: typeof it.id === 'string' ? it.id : String(it.id ?? ''),
-          description: typeof it.description === 'string' ? it.description : '',
-          ...(typeof it.status === 'string' ? { status: it.status } : {}),
-        }))
-        .filter((it) => it.id !== '');
-    }
-    if (!tcs1FlatForm && typeof raw.currentFocus === 'string') plan.currentFocus = raw.currentFocus;
-    if ((plan.items?.length ?? 0) > 0) out.task_plan = plan;
-  }
-  if (b.continue_on_incomplete === true) out.continue_on_incomplete = true;
-  if (typeof b.incomplete_check_prompt === 'string' && b.incomplete_check_prompt.trim() !== '') {
-    out.incomplete_check_prompt = b.incomplete_check_prompt;
-  }
-  if (typeof b.continue_max_rounds === 'number' && Number.isFinite(b.continue_max_rounds) && b.continue_max_rounds >= 0) {
-    out.continue_max_rounds = Math.floor(b.continue_max_rounds);
-  }
-  if (typeof b.continue_prompt === 'string' && b.continue_prompt.trim() !== '') {
-    out.continue_prompt = b.continue_prompt;
-  }
-  if (typeof b.progress_reminder_interval === 'number' && Number.isFinite(b.progress_reminder_interval) && b.progress_reminder_interval > 0) {
-    out.progress_reminder_interval = Math.floor(b.progress_reminder_interval);
-  }
-  if (typeof b.progress_reminder_template === 'string' && b.progress_reminder_template.trim() !== '') {
-    out.progress_reminder_template = b.progress_reminder_template;
-  }
-
-  // TC-s1：扁平数组契约（continue_on_incomplete=true）默认使用规格原文英文自查
-  // 判定提示；显式 incomplete_check_prompt / continue_prompt 恒优先，
-  // TC-001 对象形式请求不受影响（保持内置中文提示，见 harness-scaffold.test）。
-  if (
-    tcs1FlatForm &&
-    out.continue_on_incomplete === true &&
-    out.incomplete_check_prompt === undefined &&
-    out.continue_prompt === undefined
-  ) {
-    out.incomplete_check_prompt = TCS1_SELF_CHECK_PROMPT;
-  }
-
-  const found =
-    out.task_plan !== undefined ||
-    out.continue_on_incomplete === true ||
-    out.incomplete_check_prompt !== undefined ||
-    out.continue_max_rounds !== undefined ||
-    out.continue_prompt !== undefined ||
-    out.progress_reminder_interval !== undefined ||
-    out.progress_reminder_template !== undefined;
-  return found ? out : null;
-}
 
 /** 稳定序列化（变更检测用）。task_plan 在单个请求内是静态的，快照不变则不重复注入。 */
 function serializeTaskPlan(plan: TaskPlan): string {
@@ -5460,28 +5359,6 @@ interface AnthropicRequest {
   progress_reminder_template?: string;
 }
 
-interface AnthropicMessage {
-  role: 'user' | 'assistant';
-  content: string | AnthropicContentBlock[];
-}
-
-interface AnthropicContentBlock {
-  type: 'text' | 'tool_use' | 'tool_result';
-  text?: string;
-  id?: string;
-  name?: string;
-  input?: Record<string, unknown>;
-  tool_use_id?: string;
-  content?: string | AnthropicContentBlock[];
-  is_error?: boolean;
-}
-
-interface AnthropicTool {
-  name: string;
-  description?: string;
-  input_schema?: Record<string, unknown>;
-}
-
 // ── OpenAI Chat Completions types ──
 // Used by the /chat/completions endpoint for opencode / Vercel AI SDK compatibility.
 
@@ -5788,90 +5665,6 @@ async function getAvailableModels(): Promise<ModelInfo[]> {
  * - Content blocks: [{ type: "text", text: "hello" }]
  * - Tool results: [{ type: "tool_result", tool_use_id: "...", content: "..." }]
  */
-function convertAnthropicMessages(anthropicMessages: AnthropicMessage[]): Message[] {
-  const result: Message[] = [];
-
-  for (const msg of anthropicMessages) {
-    if (typeof msg.content === 'string') {
-      // Simple text message
-      result.push({
-        role: msg.role,
-        content: msg.content,
-      });
-    } else if (Array.isArray(msg.content)) {
-      // Content blocks — may contain text AND tool results
-      const textBlocks: string[] = [];
-      const toolResults: Array<{ tool_call_id: string; content: string }> = [];
-      const toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }> = [];
-
-      for (const block of msg.content) {
-        if (block.type === 'text' && block.text) {
-          textBlocks.push(block.text);
-        } else if (block.type === 'tool_use') {
-          toolUses.push({
-            id: block.id ?? '',
-            name: block.name ?? '',
-            input: block.input ?? {},
-          });
-        } else if (block.type === 'tool_result') {
-          const resultContent = typeof block.content === 'string'
-            ? block.content
-            : (Array.isArray(block.content)
-              ? block.content.map((c) => c.text ?? '').join('\n')
-              : '');
-          toolResults.push({
-            tool_call_id: block.tool_use_id ?? '',
-            content: resultContent,
-          });
-        }
-      }
-
-      // Emit assistant text + tool_use as ONE assistant message carrying tool_calls,
-      // so following role:'tool' messages (from tool_result) pair by tool_call_id.
-      if (msg.role === 'assistant' && toolUses.length > 0) {
-        result.push({
-          role: 'assistant',
-          content: textBlocks.join('\n'),
-          tool_calls: toolUses.map((tu) => ({
-            id: tu.id,
-            type: 'function' as const,
-            function: { name: tu.name, arguments: JSON.stringify(tu.input) },
-          })),
-        });
-      } else if (textBlocks.length > 0) {
-        result.push({
-          role: msg.role,
-          content: textBlocks.join('\n'),
-        });
-      }
-
-      // Emit tool results as tool messages
-      for (const tr of toolResults) {
-        result.push({
-          role: 'tool',
-          content: tr.content,
-          tool_call_id: tr.tool_call_id,
-        });
-      }
-    }
-  }
-
-  return result;
-}
-
-/**
- * Convert Anthropic tool definitions to internal ToolDefinition format.
- */
-function convertAnthropicTools(tools: AnthropicTool[]): ToolDefinition[] {
-  return tools.map((t) => ({
-    type: 'function' as const,
-    function: {
-      name: t.name,
-      description: t.description ?? '',
-      parameters: t.input_schema ?? { type: 'object', properties: {} },
-    },
-  }));
-}
 
 /**
  * Build a platform-aware default system prompt.

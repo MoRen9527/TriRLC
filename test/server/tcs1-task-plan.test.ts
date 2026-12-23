@@ -20,6 +20,10 @@ import { dirname, resolve } from 'node:path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP_TS_PATH = resolve(__dirname, '../../src/server/app.ts');
 const SOURCE = readFileSync(APP_TS_PATH, 'utf8');
+// A2 拆包随改：parseHarnessOptions 本体迁 @tricompany/protocol-adapter（原体逐字迁）——
+// parse 面锚改读包源（formatTaskPlanChecklist/INCOMPLETE_CHECK_PROMPT 仍在 app.ts 走 SOURCE）。
+const ADAPTER_TS_PATH = resolve(__dirname, '../../packages/protocol-adapter/src/harness-options.ts');
+const ADAPTER_SOURCE = readFileSync(ADAPTER_TS_PATH, 'utf8');
 
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) return 0;
@@ -35,17 +39,17 @@ function countOccurrences(haystack: string, needle: string): number {
 describe('TC-s1: task_plan flat-array contract', () => {
   it('parseHarnessOptions normalizes a flat task_plan array', () => {
     assert.ok(
-      SOURCE.includes('const tcs1FlatForm = Array.isArray(b.task_plan)'),
+      ADAPTER_SOURCE.includes('const tcs1FlatForm = Array.isArray(b.task_plan)'),
       'flat-array detection branch missing in parseHarnessOptions',
     );
     // 扁平数组直接作为 items 来源（不再要求 raw.items 包装）
     assert.ok(
-      SOURCE.includes('? b.task_plan as unknown[]'),
+      ADAPTER_SOURCE.includes('? b.task_plan as unknown[]'),
       'flat array must feed rawItems directly',
     );
     // currentFocus 仅对象形式可给
     assert.ok(
-      SOURCE.includes('!tcs1FlatForm && typeof raw.currentFocus'),
+      ADAPTER_SOURCE.includes('!tcs1FlatForm && typeof raw.currentFocus'),
       'currentFocus must stay object-form only',
     );
   });
@@ -54,17 +58,17 @@ describe('TC-s1: task_plan flat-array contract', () => {
     const expected =
       'Your turn ended but the task may not be complete. If not done, continue executing. If truly complete, reply exactly: DONE.';
     assert.ok(
-      SOURCE.includes(`'${expected}'`),
+      ADAPTER_SOURCE.includes(`'${expected}'`),
       'TCS1_SELF_CHECK_PROMPT must carry the spec-verbatim English text',
     );
     assert.ok(
-      SOURCE.includes('out.incomplete_check_prompt = TCS1_SELF_CHECK_PROMPT'),
+      ADAPTER_SOURCE.includes('out.incomplete_check_prompt = TCS1_SELF_CHECK_PROMPT'),
       'English prompt must be wired as the flat-form default',
     );
     // 显式自定义恒优先：注入点之前必须先解析 incomplete_check_prompt/continue_prompt
-    const parseFn = SOURCE.slice(
-      SOURCE.indexOf('export function parseHarnessOptions'),
-      SOURCE.indexOf('out.incomplete_check_prompt = TCS1_SELF_CHECK_PROMPT'),
+    const parseFn = ADAPTER_SOURCE.slice(
+      ADAPTER_SOURCE.indexOf('export function parseHarnessOptions'),
+      ADAPTER_SOURCE.indexOf('out.incomplete_check_prompt = TCS1_SELF_CHECK_PROMPT'),
     );
     assert.ok(
       parseFn.includes('b.incomplete_check_prompt') && parseFn.includes('b.continue_prompt'),
