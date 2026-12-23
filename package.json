@@ -6,7 +6,8 @@
   "type": "module",
   "bin": {
     "trirlc": "./dist/cli.js",
-    "trilc": "./dist/cli.js"
+    "trilc": "./dist/cli.js",
+    "thc": "./dist/cli/cli-thc.js"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -1,0 +1,44 @@
+// ── thc bin 入口（DEM-055 批 1 P2.1·v3 §2.1/§2.7 定形）──
+// package bin: "thc" → dist/cli-thc.js（Windows npm 安装自动生成 thc.cmd shim）。
+// 复用 parseThcArgs 语法层（help 即真源）；执行体接线：
+//   --version/--help → 直出；
+//   域模式/命名会话 → P2.3 域配置+P2.4 执行链（本件先落入口骨架·未接线段显式
+//   "not-wired-yet" 退出码 2=可测判据·防静默假成功）。
+
+import { parseThcArgs, THC_USAGE } from './thc-args.js';
+import { createRequire } from 'node:module';
+
+function readVersion(): string {
+  try {
+    // dist 形：cli-thc.js 与 package.json 相对位=dist/ → 上一级
+    const pkg = new URL('../../package.json', import.meta.url);
+    return createRequire(pkg.href)('./package.json').version as string;
+  } catch {
+    return '0.0.0-dev';
+  }
+}
+
+export function runThcCli(argv: string[]): { exitCode: number; output: string } {
+  const version = readVersion();
+  const r = parseThcArgs(argv, version);
+  if (!r.ok) {
+    return { exitCode: 1, output: `thc: ${r.reason}\n\n${r.usage}` };
+  }
+  if (r.parsed.mode === 'version') return { exitCode: 0, output: `thc ${r.parsed.version}` };
+  if (r.parsed.mode === 'help') return { exitCode: 0, output: THC_USAGE };
+  // P2.3/P2.4 执行体接线前：显式 not-wired（退出码 2=可测判据·防静默假成功）
+  if (r.parsed.mode === 'domain') {
+    return { exitCode: 2, output: `thc: domain mode (${r.parsed.domain}) not wired yet — P2.3/P2.4 pending (daemon=${r.parsed.daemon}, orchestrationDefault=${r.parsed.orchestrationDefault})` };
+  }
+  return {
+    exitCode: 2,
+    output: `thc: named-session mode (${r.parsed.seat}) not wired yet — P2.3/P2.4 pending (headless=${r.parsed.headless}, daemon=${r.parsed.daemon}, engine=${r.parsed.engine}${r.parsed.profile ? `, profile=${r.parsed.profile}` : ''})`,
+  };
+}
+
+// 直跑入口（dist/cli-thc.js 被作 thc 命令执行时）
+if (process.argv[1] && (process.argv[1].endsWith('cli-thc.js') || process.argv[1].endsWith('cli-thc.ts'))) {
+  const { exitCode, output } = runThcCli(process.argv.slice(2));
+  if (output) console.log(output);
+  process.exit(exitCode);
+}
