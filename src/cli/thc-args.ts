@@ -1,0 +1,141 @@
+// ── thc 命令族 argv 语法层（DEM-055 批 1 P2.2·v3 卷 §2.2/§2.3 定形照抄）──
+// 二模式 + 四旗，判定矩阵 fail-closed：
+//   thc <domain>                                 域模式（五域名·域自动带 daemon 属性）
+//   thc -n <seat> [-p] [--daemon] [-c <engine>] [--profile <p>]  命名会话模式
+//   thc --version | --help
+// 引擎四值枚举（v3 §2.6·B3 dsh 类裁已收）：thc（缺省自研）/claude-code/dsh/dsh-acp。
+// 非法组合/未知值 → usage 拒（fail-closed·分锚③三例测化可测）。
+
+export const THC_DOMAINS = ['tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc'] as const;
+export type ThcDomain = (typeof THC_DOMAINS)[number];
+
+export const THC_ENGINES = ['thc', 'claude-code', 'dsh', 'dsh-acp'] as const;
+export type ThcEngine = (typeof THC_ENGINES)[number];
+
+export interface ThcDomainCommand {
+  mode: 'domain';
+  domain: ThcDomain;
+  /** 域自动带 daemon 属性（v3 §2.2·不用 --daemon 参数）——恒 true。 */
+  daemon: true;
+  /** 总编排缺省随域：tos=开·其余域=关（v3 §2.2）。 */
+  orchestrationDefault: boolean;
+}
+
+export interface ThcNamedCommand {
+  mode: 'named';
+  seat: string;
+  /** -p=headless 懒拉起持续会话；无 -p=命名常驻独立进程。 */
+  headless: boolean;
+  /** --daemon=守候属性独占进程（无 --daemon 不是守候进程）。 */
+  daemon: boolean;
+  /** -c 引擎（缺省=thc 自研）。 */
+  engine: ThcEngine;
+  /** -c dsh-acp 时的 acp profile（v3 §2.6 示例 --profile acp-<seat>）。 */
+  profile?: string;
+  /** 引擎附加旗（透传引擎面·THC 不解释）。 */
+  engineExtraArgs: string[];
+}
+
+export type ThcCommand = ThcDomainCommand | ThcNamedCommand;
+
+export interface ThcVersionInfo {
+  mode: 'version';
+  version: string;
+}
+
+export interface ThcHelpInfo {
+  mode: 'help';
+}
+
+export type ThcParseOk =
+  | { ok: true; parsed: ThcCommand }
+  | { ok: true; parsed: ThcVersionInfo | ThcHelpInfo };
+
+export interface ThcParseError {
+  ok: false;
+  reason: string;
+  usage: string;
+}
+
+export type ThcParseResult = ThcParseOk | ThcParseError;
+
+export const THC_USAGE = [
+  'Usage:',
+  '  thc <domain>                                          域模式（tos|trimmc|trimlc|trirmc|trirlc·域自动带 daemon）',
+  '  thc -n <seat> [-p] [--daemon] [-c <engine>] [--profile <p>] [引擎附加旗...]',
+  '      -n <seat>        命名会话（缺省=常驻独立进程·同 claude code -n 形）',
+  '      -p               headless 懒拉起持续会话',
+  '      --daemon         守候属性独占进程（无 --daemon 不是守候进程）',
+  '      -c <engine>      引擎切换（thc|claude-code|dsh|dsh-acp·缺省=thc；-c 出现⇒THC 作 watchdog+注册/投递壳）',
+  '      --profile <p>    dsh-acp 池席 profile（如 acp-<seat>）',
+  '  thc --version | --help',
+  '',
+  'Examples:',
+  '  thc tos                      开 TOS 域（总编排默认开·席位面现役 dsh acp）',
+  '  thc trirlc                   开 TriRLC 域（daemon+14 席常驻=15 进程试点）',
+  '  thc -n t-cos --daemon        守候属性命名常驻会话',
+  '  thc -n t-cos -p              headless 懒拉起持续会话',
+  '  thc -n m-duty-cos --daemon -c claude-code   watchdog 拉起 claude code 命名会话',
+].join('\n');
+
+/** argv 解析（判定矩阵·fail-closed）。 */
+export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseResult {
+  const fail = (reason: string): ThcParseError => ({ ok: false, reason, usage: THC_USAGE });
+  if (argv.length === 0) return fail('no arguments');
+  const first = argv[0]!;
+  if (first === '--version') return { ok: true, parsed: { mode: 'version', version } };
+  if (first === '--help' || first === '-h') return { ok: true, parsed: { mode: 'help' } };
+
+  // 域模式：第一参=五域名之一；域模式与命名会话模式互斥（域名 + -n=拒）
+  if ((THC_DOMAINS as readonly string[]).includes(first)) {
+    const rest = argv.slice(1);
+    if (rest.length > 0) return fail(`domain mode takes no extra flags (got: ${rest.join(' ')}) — domain and named-session modes are mutually exclusive`);
+    return {
+      ok: true,
+      parsed: {
+        mode: 'domain',
+        domain: first as ThcDomain,
+        daemon: true,
+        orchestrationDefault: first === 'tos',
+      },
+    };
+  }
+
+  // 命名会话模式：-n <seat> 起手
+  if (first === '-n') {
+    const seat = argv[1];
+    if (!seat || seat.startsWith('-')) return fail('-n requires a seat name');
+    let headless = false;
+    let daemon = false;
+    let engine: ThcEngine = 'thc';
+    let profile: string | undefined;
+    const engineExtraArgs: string[] = [];
+    // argv[1]=seat 名（-n 值位固定）·旗扫自 i=2（防 seat 名误入引擎附加旗）
+    for (let i = 2; i < argv.length; i++) {
+      const arg = argv[i]!;
+      if (arg === '-p') headless = true;
+      else if (arg === '--daemon') daemon = true;
+      else if (arg === '-c') {
+        const value = argv[++i];
+        if (!value) return fail('-c requires an engine value');
+        if (!(THC_ENGINES as readonly string[]).includes(value)) {
+          return fail(`unknown engine: ${value} (valid: ${THC_ENGINES.join('|')})`);
+        }
+        engine = value as ThcEngine;
+      } else if (arg === '--profile') {
+        profile = argv[++i];
+        if (!profile) return fail('--profile requires a value');
+      } else {
+        engineExtraArgs.push(arg); // 引擎附加旗透传（THC 不解释）
+      }
+    }
+    // -c dsh-acp 需 --profile（v3 §2.6：profile acp-<seat>·stdio serve 池席形）
+    if (engine === 'dsh-acp' && !profile) return fail('-c dsh-acp requires --profile <acp-<seat>>');
+    const cmd: ThcNamedCommand = { mode: 'named', seat, headless, daemon, engine, engineExtraArgs };
+    if (profile) cmd.profile = profile;
+    return { ok: true, parsed: cmd };
+  }
+
+  // 无 -n 且非域名 → 非法（「无 -n 不是常驻」·无席名的会话调用不成立）
+  return fail(`invalid command head: "${first}" — expected a domain (${THC_DOMAINS.join('|')}), -n <seat>, --version or --help`);
+}
