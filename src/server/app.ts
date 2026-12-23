@@ -27,6 +27,13 @@ import { isPlanModeActive, PLAN_MODE_WHITELIST } from '../tools/plan-mode.js';
 import { validateMessage, type GuardResult } from '@tricompany/agent-core';
 import { listAgents as listClaudeAgents, sendMessage as sendClaudeMessage } from '../orchestration/session-bridge.js';
 import { getSeatSessionManager } from '../orchestration/seat-sessions.js';
+
+// ── A6 观测读数（DEM-055 批 2）：/internal/v1/agent 代转/fallback 计数（进程内存面·
+// 语义登记=总编排流程步骤入口别名·试点期原路径不动——纠正之始=做偏语义显式化）。 ──
+const agentRouteStats = { proxy: 0, fallback: 0 };
+export function getAgentRouteStats(): { proxy: number; fallback: number } {
+  return { ...agentRouteStats };
+}
 import { buildSeatRegistrySnapshot } from '../contracts/seat-registry.js';
 import { journalPathFor } from '../contracts/message-journal.js';
 import { buildRlocalRosterView } from '../orchestration/seat-roster-view.js';
@@ -2579,6 +2586,12 @@ export function createTriRLCApp(env: TriRLCEnv) {
           }));
           return;
         }
+        // ④a GET /internal/v1/agent-route-stats —— A6 观测读数（代转/fallback 计数·语义登记面）。
+        if (req.url === '/internal/v1/agent-route-stats' && req.method === 'GET') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...getAgentRouteStats(), note: 'A6 语义登记：本端点=总编排流程步骤入口别名（试点原路径不动·amend16 M1）' }));
+          return;
+        }
         // ④ GET /internal/v1/message-journal?limit=N —— P1.2 journal 尾读（COS 台账对表面）。
         const journalReadMatch = req.url?.match(/^\/internal\/v1\/message-journal(?:\?limit=(\d+))?$/);
         if (journalReadMatch && req.method === 'GET') {
@@ -3242,6 +3255,10 @@ export function createTriRLCApp(env: TriRLCEnv) {
           const urlObj = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
           const queryString = urlObj.search; // e.g. ?stream=true
 
+          // ── A6 语义登记（DEM-055 批 2·amend16 M1 形）：本端点=总编排流程步骤入口别名 ──
+          // 试点期原路径不动（CTO amend16：选域职责归总编排·长期归口；COO 裁 1755/4d6a69e61 承）。
+          // 代转/fallback 双路计数透出（观测读数=纠正之始·做偏语义显式化）。
+          agentRouteStats.proxy += 1; // 代理代转 TriMMC 路径
           // ── Proxy to TriMMC if connected ──
           if (connMgr.currentState === 'connected') {
             try {

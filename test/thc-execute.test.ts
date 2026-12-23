@@ -69,3 +69,26 @@ describe('P2.4 执行计划 — 域模式（trirlc 试点接线·其他域阶段
     }
   });
 });
+
+// ── A6 观测读数面（语义登记·试点原路径不动）——getAgentRouteStats 导出+daemonAuthHeaders 形 ──
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getAgentRouteStats } from '../src/server/app.js';
+import { daemonAuthHeaders } from '../src/cli/thc-execute.js';
+import { createTriRLCApp } from '../src/server/app.js';
+
+describe('A6 登记形 — /internal/v1/agent 语义登记读数', () => {
+  it('getAgentRouteStats 导出面（proxy/fallback 双计数·进程内存面）', () => {
+    const s = getAgentRouteStats();
+    assert.ok(typeof s.proxy === 'number');
+    assert.ok(typeof s.fallback === 'number');
+  });
+
+  it('daemonAuthHeaders：TRILC_INTERNAL_TOKEN 读 env 显 X-Internal-Token（非 Bearer·值面零打印）', () => {
+    const h = daemonAuthHeaders({ TRILC_INTERNAL_TOKEN: 'tok-xyz' } as unknown as NodeJS.ProcessEnv);
+    assert.deepEqual(h, { 'X-Internal-Token': 'tok-xyz' });
+    assert.equal(daemonAuthHeaders({} as unknown as NodeJS.ProcessEnv)['X-Internal-Token'], undefined, '缺 token=空头（门拒级联不伪造）');
+  });
+
+});
