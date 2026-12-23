@@ -1,5 +1,5 @@
 // ── thc bin 入口（DEM-055 批 1 P2.1·v3 §2.1/§2.7 定形）──
-// package bin: "thc" → dist/cli-thc.js（Windows npm 安装自动生成 thc.cmd shim）。
+// package bin: "thc" → dist/cli/cli-thc.js（Windows npm 安装自动生成 thc.cmd shim）。
 // 复用 parseThcArgs 语法层（help 即真源）；执行体接线：
 //   --version/--help → 直出；
 //   域模式/命名会话 → P2.3 域配置+P2.4 执行链（本件先落入口骨架·未接线段显式
