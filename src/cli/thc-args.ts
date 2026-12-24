@@ -36,7 +36,18 @@ export interface ThcNamedCommand {
   engineExtraArgs: string[];
 }
 
-export type ThcCommand = ThcDomainCommand | ThcNamedCommand;
+/** §1162 勘正形：thc install 子命令（THC 标准安装器·trilc-install 独立 bin 废）。 */
+export interface ThcInstallCommand {
+  mode: 'install';
+  /** --tos-host 显式参数（定①配置参数优先·缺参交互兜底双拒缺省）。 */
+  tosHost?: string;
+  /** --only 单步（I1..I6）。 */
+  only?: string;
+  /** --list 步骤清单。 */
+  list?: boolean;
+}
+
+export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand;
 
 export interface ThcVersionInfo {
   mode: 'version';
@@ -99,6 +110,19 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
         orchestrationDefault: first === 'tos',
       },
     };
+  }
+
+  // §1162 勘正形：thc install 子命令（THC 标准安装器·先于 named 判定）
+  if (first === 'install') {
+    let tosHost: string | undefined;
+    let only: string | undefined;
+    let list = false;
+    for (let j = 1; j < argv.length; j++) {
+      if (argv[j] === '--tos-host') tosHost = argv[j + 1];
+      if (argv[j] === '--only') only = argv[j + 1];
+      if (argv[j] === '--list') list = true;
+    }
+    return { ok: true, parsed: { mode: 'install', tosHost, only, list } };
   }
 
   // 命名会话模式：-n <seat> 起手

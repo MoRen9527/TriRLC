@@ -18,7 +18,7 @@ function readVersion(): string {
   }
 }
 
-export function runThcCli(argv: string[]): { exitCode: number; output: string } {
+export async function runThcCli(argv: string[]): Promise<{ exitCode: number; output: string }> {
   const version = readVersion();
   const r = parseThcArgs(argv, version);
   if (!r.ok) {
@@ -26,6 +26,16 @@ export function runThcCli(argv: string[]): { exitCode: number; output: string } 
   }
   if (r.parsed.mode === 'version') return { exitCode: 0, output: `thc ${r.parsed.version}` };
   if (r.parsed.mode === 'help') return { exitCode: 0, output: THC_USAGE };
+  // §1162 勘正形：thc install 子命令分派（THC 标准安装器·实现体 cli-install.ts 模块）
+  if (r.parsed.mode === 'install') {
+    const { runInstallCli } = await import('./cli-install.js');
+    const installArgs: string[] = [];
+    if (r.parsed.tosHost) installArgs.push('--tos-host', r.parsed.tosHost);
+    if (r.parsed.only) installArgs.push('--only', r.parsed.only);
+    if (r.parsed.list) installArgs.push('--list');
+    const code = await runInstallCli(installArgs);
+    return { exitCode: code, output: '' };
+  }
   // P2.3/P2.4 执行体接线前：显式 not-wired（退出码 2=可测判据·防静默假成功）
   if (r.parsed.mode === 'domain') {
     return { exitCode: 2, output: `thc: domain mode (${r.parsed.domain}) not wired yet — P2.3/P2.4 pending (daemon=${r.parsed.daemon}, orchestrationDefault=${r.parsed.orchestrationDefault})` };
@@ -38,7 +48,8 @@ export function runThcCli(argv: string[]): { exitCode: number; output: string } 
 
 // 直跑入口（dist/cli-thc.js 被作 thc 命令执行时）
 if (process.argv[1] && (process.argv[1].endsWith('cli-thc.js') || process.argv[1].endsWith('cli-thc.ts'))) {
-  const { exitCode, output } = runThcCli(process.argv.slice(2));
-  if (output) console.log(output);
-  process.exit(exitCode);
+  void runThcCli(process.argv.slice(2)).then(({ exitCode, output }) => {
+    if (output) console.log(output);
+    process.exit(exitCode);
+  });
 }
