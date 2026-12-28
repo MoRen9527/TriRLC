@@ -11,26 +11,16 @@
 // 测试面：renderMessages/renderMembers/pollMessages/resolvePollMs 纯函数白盒；readline 循环壳=
 // 薄壳手测档（CEO 手测=验收主线照 T1 先例·UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
-import { fetchJournalTail, runMeetingAction, mapNaturalToAction, type MeetingCliDeps, type MeetingCliResult } from './thc-meeting.js';
+import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
-type MessageRow = Record<string, unknown>;
+// 视图基元自 thc-meeting 移居（§1426 防环）——re-export 保 tui 面消费路径兼容
+export { renderMessages };
+export type { MessageRow };
 
 export interface PollResult {
   exitCode: number;
   output: string;
   rows?: MessageRow[];
-}
-
-/** 消息流渲染（纯函数·单流三面之①·[新]=seen diff 标注·到达≠已读）。 */
-export function renderMessages(rows: MessageRow[], seen?: Set<string>): string {
-  if (!rows.length) return '（消息流空·0 条）';
-  return rows
-    .map((r) => {
-      const id = String(r.id ?? '?');
-      const fresh = seen && !seen.has(id) ? ' [新]' : '';
-      return `${String(r.state ?? 'pending')} ${String(r.kind ?? '')} ${id}·${String(r.from_seat ?? '?')}→${String(r.to_seat ?? '?')}·${String(r.subject ?? '')}${fresh}`;
-    })
-    .join('\n');
 }
 
 /** 成员状态视图（纯函数·§1412 两视图之二·从消息流 from/to 席位集同流推导——非第二事实源·权威名册候成员端点窗）。 */
@@ -87,10 +77,12 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   const draw = async (): Promise<void> => {
     const r = await pollMessages(deps);
     if (r.exitCode === 0 && r.rows) {
-      if (firstDraw || r.rows.some((row) => row.id && !seen.has(String(row.id)))) {
+      // §1426 键修：服务端行主键=msg_id（id=过渡兜底）——防自造键假读数
+      const keyOf = (row: MessageRow): string => String(row.msg_id ?? row.id ?? '');
+      if (firstDraw || r.rows.some((row) => keyOf(row) && !seen.has(keyOf(row)))) {
         out(`── 消息流（poll ${pollMs}ms·/list 刷新·/quit 退出）──\n${renderMessages(r.rows, seen)}\n${renderMembers(r.rows)}`);
       }
-      for (const row of r.rows) if (row.id) seen.add(String(row.id));
+      for (const row of r.rows) { const k = keyOf(row); if (k) seen.add(k); }
       firstDraw = false;
     } else {
       out(`── 消息流轮询失败（exit ${r.exitCode}）·${r.output.slice(0, 120)}`);

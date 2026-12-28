@@ -107,7 +107,8 @@ test('MT-H1 收件 mock：POST /v1/council/messages·双头鉴权+body 面+ok→
   const deps: MeetingCliDeps = { fetchFn, baseUrl: 'http://127.0.0.1:8708', token: 'test-token-xxxx', fromSeat: 'ceo' };
   const r = await runMeetingAction({ action: 'send', title: 'T1 手测案', objective: 'CEO cli 交互', type: '流转', toSeat: 'm-cos', tophigh: false }, deps);
   assert.equal(r.exitCode, 0);
-  assert.match(r.output, /"state": "pending"/);
+  assert.match(r.output, /已发送→m-cos·流转·pending·\d\d:\d\d·#CV-x/, '§1426 回执=一行卡片视图');
+  assert.doesNotMatch(r.output, /"state"/, 'debug off（缺省）raw JSON 零进用户面');
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.url, 'http://127.0.0.1:8708/v1/council/messages');
   const init = calls[0]!.init!;
@@ -280,7 +281,7 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（先 log 后 message
   );
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /journal 尾段/);
-  assert.match(r.output, /"m-1"/);
+  assert.match(r.output, /已发送→m-cos·流转·pending/, '§1426 回执视图化随改');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);          // 先尾段
   assert.match(calls[1]!, /^POST .*\/v1\/council\/messages$/);    // 后发信（继续交互）
 });
@@ -353,4 +354,55 @@ test('MT-J11 §1416 全摘终态：终定正形卡通+只认 supreme（别名三
     assert.equal(dom.ok, false, `tcos 域显式 ${flag} 亦拒`);
     if (!dom.ok) assert.match(dom.reason, /未知会型/);
   }
+});
+
+// ── §1426 件①发信回执渲染修+@席名并入（MT-H4/MT-@）──
+
+test('MT-H4 debug 开关（§1426）：缺省 off raw 零进用户面·显式/env 开=raw 附', async () => {
+  const mk = (): { fetchFn: typeof fetch } => {
+    const f = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, message: { msg_id: 'CV-d', state: 'pending', to_seat: 'm-cos', kind: '流转', created_at: '2026-12-28T13:00:00Z' } }) }) as unknown as Response) as unknown as typeof fetch;
+    return { fetchFn: f };
+  };
+  // 缺省 off：一行卡片零 raw
+  const off = await runMeetingAction({ action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' }, mk());
+  assert.equal(off.exitCode, 0);
+  assert.match(off.output, /已发送→m-cos·流转·pending·\d\d:\d\d·#CV-d/);
+  assert.doesNotMatch(off.output, /raw（debug）/);
+  // deps 显式开（恒覆盖）：raw 附
+  const on = await runMeetingAction({ action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' }, { ...mk(), debug: true });
+  assert.match(on.output, /raw（debug）/);
+  assert.match(on.output, /"msg_id": "CV-d"/);
+  // env 开（THC_MEETING_DEBUG=1）
+  process.env.THC_MEETING_DEBUG = '1';
+  try {
+    const envOn = await runMeetingAction({ action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' }, mk());
+    assert.match(envOn.output, /raw（debug）/);
+  } finally {
+    delete process.env.THC_MEETING_DEBUG;
+  }
+});
+
+test('MT-AT1 @席名 MVP 单 @：--to @剥前缀·自然语点名发信·错名教名册', () => {
+  // --to @m-fsd = 剥前缀点名承办
+  const to = parseMeetingArgs(['--title', 'x', '--to', '@m-fsd']);
+  assert.equal(to.ok, true);
+  if (to.ok && to.action.action === 'send') assert.equal(to.action.toSeat, 'm-fsd');
+  // 自然语 @席名 起=点名发信（余文=subject）
+  const nat = mapNaturalToAction('@m-fsd 帮我看下这个件');
+  assert.equal(nat.ok, true);
+  if (nat.ok && nat.action.action === 'send') {
+    assert.equal(nat.action.toSeat, 'm-fsd');
+    assert.equal(nat.action.title, '帮我看下这个件');
+  }
+  // 错名=教学拒含名册（正形席位提示）
+  const bad = mapNaturalToAction('@m-xxx 不存在的席');
+  assert.equal(bad.ok, false);
+  if (!bad.ok) {
+    assert.match(bad.reason, /未知席位 @m-xxx/);
+    assert.match(bad.reason, /m-fsd/, '名册含正形席位');
+    assert.match(bad.reason, /名册候成员端点窗/, '轻教学面如实注');
+  }
+  // 房间可见语义零动断言（journal 全员读=服务端现役·CLI 面零参数面）
+  const plain = mapNaturalToAction('普通发言');
+  assert.equal(plain.ok, true);
 });

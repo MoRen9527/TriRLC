@@ -78,6 +78,22 @@ export const MEETING_JOIN_FLAGS = ['--supreme'] as const;
 export const MEETING_JOIN_ALIAS_RETIRED = ['--tophigh', '--hightop', '--summit'] as const;
 export const MEETING_JOIN_TEACHING_HINT = '未知会型 {arg}·正形=thc --meeting --supreme（§1416 别名全摘）';
 
+// §1426 件①并入令（CPO 核形·裁纳）：@席名可指定形 MVP 单 @——@前缀=点名承办（to_seat 指定）
+// ·消息仍房间可见（journal 全员读现役零动）·错名报错教名册（输出名册提示正形席位）。
+// 名册=静态教学表（轻提示面·权威名册候服务端成员端点窗·服务端 SEAT_RE=权威校验兜底）。
+export const MEETING_ROSTER = [
+  'ceo', 'm-bod', 'm-cos', 'm-coo', 'm-cpo', 'm-cto', 'm-cao', 'm-cho',
+  'm-cfo', 'm-cmo', 'm-cso', 'm-fsd', 'm-pm', 'm-rdt', 'm-sde', 'm-ste',
+] as const;
+
+/** @席名解析（MVP 单 @·@ 剥前缀+错名教学拒含名册）。 */
+export function resolveAtSeat(raw: string): { ok: true; seat: string } | { ok: false; reason: string } {
+  const seat = raw.startsWith('@') ? raw.slice(1) : raw;
+  if ((MEETING_ROSTER as readonly string[]).includes(seat)) return { ok: true, seat };
+  const roster = [...MEETING_ROSTER].sort().join(' · ');
+  return { ok: false, reason: `未知席位 ${raw}·正形名册：${roster}（@席名=点名承办·权威校验在服务端 SEAT_RE·名册候成员端点窗）` };
+}
+
 export const MEETING_USAGE = [
   'Usage (meeting·最高会议接入·挂 TCOS council API):',
   '  thc --supreme                入会（journal 尾段最近 20 条先吐=恢复缺省内建·继续交互）',
@@ -123,7 +139,14 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
     if (arg === '--title') title = value();
     else if (arg === '--objective') objective = value();
     else if (arg === '--type') type = value();
-    else if (arg === '--to') toSeat = value();
+    else if (arg === '--to') {
+      const v = value();
+      if (v !== undefined) {
+        const at = resolveAtSeat(v);   // §1426 并入：@前缀剥+错名教学拒（单 @ MVP）
+        if (!at.ok) return at;
+        toSeat = at.seat;
+      }
+    }
     else if (arg === '--body') body = value();
     else if (arg === '--supreme') join = true;   // §1416 全摘后唯一正形
     else if (arg === '--tophigh' || arg === '--hightop' || arg === '--summit') {
@@ -184,7 +207,51 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
 
 // ── HTTP client（TCOS council API 面·注入缝测试形） ──
 
+/** 消息行视图键形（服务端 CouncilMessageRow 主键=msg_id——§1426 键修·id=过渡兜底）。 */
+export type MessageRow = Record<string, unknown>;
+
+/** 消息流视图基元（§1414 视图一·自 tui 移居防环·[新]=seen diff·到达≠已读）。 */
+export function renderMessages(rows: MessageRow[], seen?: Set<string>): string {
+  if (!rows.length) return '（消息流空·0 条）';
+  return rows
+    .map((r) => {
+      const id = String(r.msg_id ?? r.id ?? '?');
+      const fresh = seen && !seen.has(id) ? ' [新]' : '';
+      return `${String(r.state ?? 'pending')} ${String(r.kind ?? '')} ${id}·${String(r.from_seat ?? '?')}→${String(r.to_seat ?? '?')}·${String(r.subject ?? '')}${fresh}`;
+    })
+    .join('\n');
+}
+
+/** HH:MM 渲染（created_at ISO→本地时；无值/非法=本地 now/--:--）。 */
+function hhmm(iso?: unknown): string {
+  const d = typeof iso === 'string' ? new Date(iso) : new Date();
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** debug 开关（§1426·raw JSON 不进用户面·开关缺省 off·deps 显式恒覆盖 env=兜底三律）。 */
+function debugOn(deps: MeetingCliDeps): boolean {
+  if (deps.debug !== undefined) return deps.debug;
+  const v = (process.env.THC_MEETING_DEBUG ?? '').toLowerCase();
+  return v === '1' || v === 'true' || v === 'on';
+}
+
+/** 失败响应视图（exit 2 拒行·exit 3 照役 unreachable 文本）+debug 附 raw。 */
+function viewOfFailure(deps: MeetingCliDeps, r: MeetingCliResult): MeetingCliResult {
+  if (r.exitCode === 3 || !r.doc) return { exitCode: r.exitCode, output: r.output };
+  const err = String((r.doc as Record<string, unknown>).error ?? (r.doc as Record<string, unknown>).reason ?? 'rejected');
+  const line = `拒（${err}）`;
+  return { exitCode: r.exitCode, output: debugOn(deps) ? `${line}\n── raw（debug）──\n${r.output}` : line };
+}
+
+/** 成功响应视图包装（一行卡片/视图+debug 开关附 raw·缺省 raw 零进用户面）。 */
+function viewOf(deps: MeetingCliDeps, r: MeetingCliResult, line: string): MeetingCliResult {
+  return { exitCode: r.exitCode, output: debugOn(deps) ? `${line}\n── raw（debug）──\n${r.output}` : line };
+}
+
 export interface MeetingCliDeps {
+  /** debug 开关显式注入（测试缝·缺省读 env THC_MEETING_DEBUG·缺省 off）。 */
+  debug?: boolean;
   fetchFn?: typeof fetch;
   baseUrl?: string;              // 缺省 env THC_TOS_BASE_URL ?? http://127.0.0.1:8708
   token?: string;                // 缺省 env THC_TOS_TOKEN（值面零进包·双头鉴权）
@@ -194,6 +261,8 @@ export interface MeetingCliDeps {
 export interface MeetingCliResult {
   exitCode: number;
   output: string;
+  /** 响应 doc（§1426 视图化承载·视图层读键面；unreachable=无）。 */
+  doc?: Record<string, unknown>;
 }
 
 function headers(deps: MeetingCliDeps): Record<string, string> {
@@ -219,8 +288,8 @@ async function callTos(deps: MeetingCliDeps, method: string, path: string, body?
     });
     const doc = (await resp.json()) as Record<string, unknown>;
     const out = JSON.stringify(doc, null, 2);
-    // council API 形：ok:true→200 系·rejected→4xx（exitCode=resp.ok?0:2·防静默假成功）
-    return { exitCode: resp.ok ? 0 : 2, output: out };
+    // council API 形：ok:true→200 系·rejected→4xx（exitCode=resp.ok?0:2·防静默假成功）·doc=视图层承载
+    return { exitCode: resp.ok ? 0 : 2, output: out, doc };
   } catch (e) {
     return {
       exitCode: 3,
@@ -256,33 +325,45 @@ export async function fetchJournalTail(
   }
 }
 
-/** 单动作分派（命令族 MVP·§1405 前提取名）。 */
+/** 单动作分派（命令族 MVP·§1405 前提取名·§1426 回执视图化——raw JSON 不进用户面 debug 除外）。 */
 async function dispatchAction(action: MeetingAction, deps: MeetingCliDeps): Promise<MeetingCliResult> {
   const from = deps.fromSeat ?? 'ceo';
   if (action.action === 'send') {
     const bodyText = action.body ?? [action.title, action.objective].filter(Boolean).join(' —— ');
-    return callTos(deps, 'POST', '/v1/council/messages', {
+    const r = await callTos(deps, 'POST', '/v1/council/messages', {
       from_seat: from, to_seat: action.toSeat, kind: action.type,
       subject: action.title, body: bodyText,
       ...(action.objective ? { refs: { objective: action.objective } } : {}),
     });
+    if (r.exitCode !== 0) return viewOfFailure(deps, r);
+    const m = (r.doc?.message ?? {}) as MessageRow;
+    return viewOf(deps, r, `已发送→${String(m.to_seat ?? action.toSeat)}·${String(m.kind ?? action.type)}·${String(m.state ?? 'pending')}·${hhmm(m.created_at)}·#${String(m.msg_id ?? '?')}`);
   }
   if (action.action === 'list') {
     const q = new URLSearchParams();
     if (action.state) q.set('state', action.state);
     if (action.toSeat) q.set('to_seat', action.toSeat);
     const qs = q.toString();
-    return callTos(deps, 'GET', `/v1/council/messages${qs ? `?${qs}` : ''}`);
+    const r = await callTos(deps, 'GET', `/v1/council/messages${qs ? `?${qs}` : ''}`);
+    if (r.exitCode !== 0) return viewOfFailure(deps, r);
+    const rows = Array.isArray(r.doc?.messages) ? (r.doc?.messages as MessageRow[]) : [];
+    return viewOf(deps, r, `── 会议信箱（${rows.length} 条）──\n${renderMessages(rows)}`);
   }
   if (action.action === 'ruling') {
-    return callTos(deps, 'POST', `/v1/council/messages/${encodeURIComponent(action.msgId)}/ruling`, {
+    const r = await callTos(deps, 'POST', `/v1/council/messages/${encodeURIComponent(action.msgId)}/ruling`, {
       decision: action.decision, ...(action.note ? { note: action.note } : {}),
     });
+    if (r.exitCode !== 0) return viewOfFailure(deps, r);
+    const m = (r.doc?.message ?? {}) as MessageRow;
+    return viewOf(deps, r, `已裁 ${action.msgId}·${action.decision}·${String(m.state ?? 'ruling_done')}`);
   }
   if (action.action === 'state') {
-    return callTos(deps, 'POST', `/v1/council/messages/${encodeURIComponent(action.msgId)}/state`, {
+    const r = await callTos(deps, 'POST', `/v1/council/messages/${encodeURIComponent(action.msgId)}/state`, {
       to: action.to, ...(action.note ? { note: action.note } : {}), ...(action.brief ? { brief: action.brief } : {}),
     });
+    if (r.exitCode !== 0) return viewOfFailure(deps, r);
+    const m = (r.doc?.message ?? {}) as MessageRow;
+    return viewOf(deps, r, `流转 ${action.msgId}→${action.to}·${String(m.state ?? action.to)}`);
   }
   // join（§1405 令②）：入会=journal 尾段先吐即恢复缺省内建（零后端码·tail 切片 CLI 侧）
   const tail = await fetchJournalTail(deps);
@@ -310,15 +391,21 @@ export async function runMeetingAction(
 
 // ── REPL 极简对话形（尽力档候随·自然语→命令映射最小集） ──
 
-/** REPL 命令映射最小集（尽力档·今日必达=单命令族——本函数窗内有余力随）。 */
+/** REPL 命令映射最小集（尽力档·§1426 并入 @席名 MVP 单 @：@<seat> <余文>=点名承办发信）。 */
 export function mapNaturalToAction(input: string): MeetingParseResult {
   const t = input.trim();
   if (!t) return { ok: false, reason: 'empty input' };
-  // 最小映射：/list=列表·「批」「准」起=裁决 pending 首封·其余=收件（subject=整句）
+  // 最小映射：/list=列表·「批」「准」起=裁决 pending 首封·@席名 起=点名发信·其余=收件（subject=整句）
   if (t === '/list') return parseMeetingArgs(['--list']);
   if (t.startsWith('批 ') || t.startsWith('准 ')) {
     const id = t.slice(2).trim();
     return parseMeetingArgs(['--ruling', id, '--decision', 'approve']);
+  }
+  const at = t.match(/^@(\S+)\s+(.+)/);   // MVP 单 @（只认首个·余文再含 @ 不展开）
+  if (at) {
+    const seat = resolveAtSeat(`@${at[1]}`);
+    if (!seat.ok) return seat;
+    return parseMeetingArgs(['--title', at[2]!.slice(0, 180), '--to', seat.seat]);
   }
   return parseMeetingArgs(['--title', t.slice(0, 180)]);
 }
