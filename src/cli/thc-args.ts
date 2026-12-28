@@ -11,13 +11,15 @@
 export const THC_DOMAINS = ['tcos', 'tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc'] as const;
 export type ThcDomain = Exclude<(typeof THC_DOMAINS)[number], 'tos'>;
 
-import { parseMeetingArgs, MEETING_USAGE, MEETING_JOIN_FLAGS } from './thc-meeting.js';
+import { parseMeetingArgs, MEETING_USAGE, MEETING_JOIN_FLAGS, MEETING_JOIN_ALIAS_RETIRED, MEETING_JOIN_TEACHING_HINT } from './thc-meeting.js';
 import { parseDaemonArgs, DAEMON_USAGE } from './thc-daemon.js';
 
 // §1405 补令①：--meeting 顶层化=第五模式旗族（与 domain/named/version/help 并列·域词元零需·隐含 tcos）
+// §1416 过配裁：别名全摘后 MEETING_JOIN_FLAGS 唯 --supreme——retired 别名词=教学拒（无效词报错非开门）
 const MEETING_TOP_FLAGS = ['--meeting', ...MEETING_JOIN_FLAGS] as const;
 const isMeetingTopFlag = (s: string | undefined): boolean =>
   s !== undefined && (MEETING_TOP_FLAGS as readonly string[]).includes(s);
+const retiredAliasHint = (arg: string): string => MEETING_JOIN_TEACHING_HINT.replace('{arg}', arg);
 
 export const THC_ENGINES = ['thc', 'claude-code', 'dsh', 'dsh-acp'] as const;
 export type ThcEngine = (typeof THC_ENGINES)[number];
@@ -112,8 +114,13 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
   if (first === '--version') return { ok: true, parsed: { mode: 'version', version } };
   if (first === '--help' || first === '-h') return { ok: true, parsed: { mode: 'help' } };
 
-  // §1405 补令①·§1409 并线改铸：--meeting 顶层化——thc --meeting / thc --supreme 直入
-  // （域词元零需·隐含 tcos 正形；终定正形卡=thc --meeting --supreme·旗值 supreme 改铸随施工并线）
+  // §1416 过配裁：退役别名词首参=教学拒（无效词报错非开门·错误消息即教学）
+  if ((MEETING_JOIN_ALIAS_RETIRED as readonly string[]).includes(first)) {
+    return fail(retiredAliasHint(first));
+  }
+
+  // §1405 补令①·§1416 随铸：--meeting 顶层化——thc --meeting / thc --supreme 直入
+  // （域词元零需·隐含 tcos 正形；终定正形卡=thc --meeting --supreme·别名全摘唯 supreme）
   if (isMeetingTopFlag(first)) {
     // '--meeting'=模式选择器（剥）·入会旗族=标记自身（保留重入 parse——防旗面吞没）
     const m = parseMeetingArgs(first === '--meeting' ? argv.slice(1) : [first, ...argv.slice(1)]);
@@ -123,7 +130,6 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
       parsed: {
         mode: 'meeting', domain: 'tcos', action: m.action,
         ...(m.joinFlag ? { joinFlag: true } : {}),
-        ...(m.joinDeprecated ? { joinDeprecated: true } : {}),
       },
     };
   }
@@ -141,7 +147,6 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
       parsed: {
         mode: 'meeting', domain: first === 'tcos' ? 'tcos' : 'tos', action: m.action,
         ...(m.joinFlag ? { joinFlag: true } : {}),
-        ...(m.joinDeprecated ? { joinDeprecated: true } : {}),
       },
     };
   }
@@ -157,8 +162,11 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
     }
     // （meeting 正形判=前置独立分支承载·CEO 10:38 勘正形——此处旧域内分支已撤防双源拒语）
     if (rest.length > 0) {
+      // §1416：域模式带退役别名词=教学拒（无效词报错非开门·错误消息即教学·exit 1 无效词面）
+      const retired = rest.find((f) => (MEETING_JOIN_ALIAS_RETIRED as readonly string[]).includes(f));
+      if (retired !== undefined) return fail(retiredAliasHint(retired));
       // ②meeting 域专属 route 硬门（§1413 施工形②·§1405 扩入会旗族·fail-closed 入口形）：
-      // 非 tcos/tos 域带 --meeting/入会旗族=专属拒答语+exit 2 可测判据
+      // 非 tcos/tos 域带 --meeting/--supreme=专属拒答语+exit 2 可测判据
       const meetingFlag = rest.find((f) => (MEETING_TOP_FLAGS as readonly string[]).includes(f));
       if (meetingFlag !== undefined) {
         return {

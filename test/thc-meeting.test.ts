@@ -227,28 +227,24 @@ test('MT-J2 --supreme canonical 入会（join-only·隐含 tcos）', () => {
   }
 });
 
-test('MT-J3 别名表终态（§1409 改铸）：--summit 同义级永久（零降级）·--hightop deprecated 降级', () => {
-  const summit = parseThcArgs(['--summit', '--title', 'x']);
-  assert.equal(summit.ok, true);
-  if (summit.ok && summit.parsed.mode === 'meeting') {
-    assert.equal(summit.parsed.joinFlag, true);
-    assert.equal(summit.parsed.joinDeprecated, undefined);   // 同义级永久·零降级提示
-  }
-  const hightop = parseThcArgs(['--hightop']);
-  assert.equal(hightop.ok, true);
-  if (hightop.ok && hightop.parsed.mode === 'meeting') {
-    assert.equal(hightop.parsed.joinFlag, true);
-    assert.equal(hightop.parsed.joinDeprecated, true);       // §1409 改铸：deprecated 容错
+test('MT-J3 别名全摘（§1416）：--summit/--hightop 输入=教学拒（无效词报错非开门）', () => {
+  for (const flag of ['--summit', '--hightop']) {
+    const r = parseThcArgs([flag]);
+    assert.equal(r.ok, false, `${flag} 全摘后报错`);
+    if (!r.ok) {
+      assert.equal(r.reason.includes(`未知会型 ${flag}`), true, '教学拒语含输入词');
+      assert.match(r.reason, /正形=thc --meeting --supreme/, '错误消息即教学');
+    }
   }
 });
 
-test('MT-J4 --tophigh deprecated 降级：照通+joinFlag+joinDeprecated 提示面', () => {
+test('MT-J4 --tophigh 全摘教学拒（§1416·kind:tophigh 值面走 --type 照通不涉）', () => {
   const r = parseThcArgs(['--tophigh']);
-  assert.equal(r.ok, true);
-  if (r.ok && r.parsed.mode === 'meeting') {
-    assert.equal(r.parsed.joinFlag, true);
-    assert.equal(r.parsed.joinDeprecated, true);
-  }
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.reason, /正形=thc --meeting --supreme/);
+  // kind:tophigh 标注=值面非旗面（--type 承载照通·词面收编区分断言）
+  const viaType = parseMeetingArgs(['--title', 'T', '--type', 'tophigh']);
+  assert.equal(viaType.ok, true);
 });
 
 test('MT-J5 join 入会=journal 尾段吐出（tail 20 缺省边界·现役端点直挂断言）', async () => {
@@ -308,7 +304,8 @@ test('MT-J8 域显式+入会旗照通/非 tcos 域拒（专属门扩入会旗族
   const ok = parseThcArgs(['tcos', '--supreme', '--title', 'x']);
   assert.equal(ok.ok, true);
   const tosAlias = parseThcArgs(['tos', '--hightop']);
-  assert.equal(tosAlias.ok, true);                    // 域别名+入会别名双照守
+  assert.equal(tosAlias.ok, false);                   // §1416 别名全摘：域别名前缀+退役别名词=教学拒
+  if (!tosAlias.ok) assert.match(tosAlias.reason, /未知会型 --hightop/);
   const rej = parseThcArgs(['trimmc', '--supreme']);
   assert.equal(rej.ok, false);
   if (!rej.ok) {
@@ -333,23 +330,27 @@ test('MT-J10 帮助文本只写 supreme（别名零文本出正）+usage 第五�
   assert.doesNotMatch(MEETING_USAGE, /--hightop|--tophigh|--summit/);
 });
 
-test('MT-J11 §1409 终定正形卡+别名表终态四枚全谱', () => {
-  // 终定正形卡=thc --meeting --supreme（两旗组合·旗值 supreme 改铸终定）
+test('MT-J11 §1416 全摘终态：终定正形卡通+只认 supreme（别名三枚全教学拒）', () => {
+  // 终定正形卡=thc --meeting --supreme（两旗组合）
   const card = parseThcArgs(['--meeting', '--supreme']);
   assert.equal(card.ok, true);
   if (card.ok && card.parsed.mode === 'meeting') {
     assert.equal(card.parsed.domain, 'tcos');
     assert.equal(card.parsed.joinFlag, true);
-    assert.equal(card.parsed.joinDeprecated, undefined);
   }
-  // 终态四枚全谱：supreme/summit 零降级·hightop/tophigh 降级提示（deprecated 容错照通）
-  const tiers = [['--supreme', false], ['--summit', false], ['--hightop', true], ['--tophigh', true]] as const;
-  for (const [flag, deprecated] of tiers) {
+  // 只认 supreme 正形；别名三枚全教学拒（顶层/域显式两形+退出码=无效词面 1）
+  const supreme = parseThcArgs(['--supreme']);
+  assert.equal(supreme.ok, true);
+  for (const flag of ['--tophigh', '--hightop', '--summit']) {
     const r = parseThcArgs([flag]);
-    assert.equal(r.ok, true, `${flag} 照通`);
-    if (r.ok && r.parsed.mode === 'meeting') {
-      assert.equal(r.parsed.action.action, 'join', `${flag} → join`);
-      assert.equal(r.parsed.joinDeprecated === true, deprecated, `${flag} 降级面=${deprecated}`);
+    assert.equal(r.ok, false, `${flag} 教学拒`);
+    if (!r.ok) {
+      assert.match(r.reason, /未知会型/);
+      assert.match(r.reason, /正形=thc --meeting --supreme/);
+      assert.equal(r.exitCode ?? 1, 1, '教学拒=无效词面 exit 1（非专属门 2）');
     }
+    const dom = parseThcArgs(['tcos', flag]);
+    assert.equal(dom.ok, false, `tcos 域显式 ${flag} 亦拒`);
+    if (!dom.ok) assert.match(dom.reason, /未知会型/);
   }
 });

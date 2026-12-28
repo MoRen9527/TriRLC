@@ -40,7 +40,7 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
     return { exitCode: code, output: '' };
   }
   // T1·§1314②：会议室命令族分派（thc tcos --meeting …·实现体 thc-meeting.ts 模块·挂 TCOS council API）
-  // §1405：入会旗族在=动作前 journal 尾段前置（入会即恢复内建）·§1409 deprecated 降级提示
+  // §1405：入会旗在=动作前 journal 尾段前置（入会即恢复内建）·§1416 别名全摘（唯 supreme·无效词教学拒在 parse 层）
   // §1408/§1412：join-only+交互 TTY=入 meeting 视图层交互面（journal 先吐+轮询+输入发信）；管道/测试面照役零扰动
   if (r.parsed.mode === 'meeting') {
     const { runMeetingAction } = await import('./thc-meeting.js');
@@ -49,11 +49,7 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
       const { startMeetingTui } = await import('./thc-meeting-tui.js');
       return startMeetingTui({});
     }
-    const res = await runMeetingAction(cmd.action, {}, { journalPrelude: cmd.joinFlag === true });
-    const output = cmd.joinDeprecated
-      ? `〔提示〕--tophigh=deprecated 入会词面（canonical=--supreme·词面终定 CPO 评审线）\n\n${res.output}`
-      : res.output;
-    return { exitCode: res.exitCode, output };
+    return runMeetingAction(cmd.action, {}, { journalPrelude: cmd.joinFlag === true });
   }
   // ①域化 --daemon 子命令分派（§1413 施工形①·MVP 三读·实现体 thc-daemon.ts 模块·domain-machines.tsv 单源消费）
   if (r.parsed.mode === 'daemon') {

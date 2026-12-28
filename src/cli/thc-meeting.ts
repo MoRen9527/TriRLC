@@ -1,9 +1,9 @@
 // ── thc 会议室接入（T1·§1314② V 线 CLI 会议室接入·CEO 大令 09:51·CTO 合流令 10:04）──
 // 「最高会议」CLI 命令族——挂 TCOS council API V1 五端点（127.0.0.1:8708·零后端新码·
 // supreme-council.ts 现役五端点直挂·CV1 smoke 实锚）。
-// 入口形定谳=THC 命令形（§1405 顶层化第五模式+§1409 并线改铸·终定正形卡=thc --meeting --supreme
-// ·别名表终态四枚=supreme canonical/summit 同义级永久/hightop·tophigh deprecated 容错）；定形卷
-// §六① 对表：API 为正身·thc 为入口增强。
+// 入口形定谳=THC 命令形（§1405 顶层化第五模式+§1409 词面终定+§1416 过配裁全摘·终定正形卡=
+// thc --meeting --supreme·**别名表全摘只认 supreme 正形**——tophigh/hightop/summit 输入=无效词
+// 报错非开门）；定形卷 §六① 对表：API 为正身·thc 为入口增强。
 // 鉴权：env THC_TOS_TOKEN（x-tos-caller: ceo + x-tos-caller-token 双头·token 配置
 // 指引零值面进包——D-46 照守）；base URL：env THC_TOS_BASE_URL 缺省 127.0.0.1:8708。
 // HTTP client 注入缝（fetchFn·测试面 mock 形）；单命令族=今日必达锚（CEO 手测=验收
@@ -52,10 +52,8 @@ export interface MeetingCommand {
   mode: 'meeting';
   domain: 'tcos' | 'tos';   // 正形=tcos（CEO 10:38 域面词勘正·元认知面）·旧形 tos=过渡期别名照通；顶层形域省略隐含 tcos
   action: MeetingAction;
-  /** 入会旗族在（§1405 补令③·入会即恢复 journal 尾段前置内建——动作前先吐尾段）。 */
+  /** 入会旗族在（§1405·入会即恢复 journal 尾段前置内建——动作前先吐尾段）。 */
   joinFlag?: boolean;
-  /** --tophigh deprecated 降级提示面（canonical=--supreme·词面终定 CPO 评审线）。 */
-  joinDeprecated?: boolean;
 }
 
 export interface MeetingParseError {
@@ -68,21 +66,17 @@ export interface MeetingParseOk {
   action: MeetingAction;
   /** 入会旗族在（动作前 journal 尾段前置·join-only 时 action 即 join）。 */
   joinFlag?: boolean;
-  /** --tophigh deprecated 降级（输出提示面）。 */
-  joinDeprecated?: boolean;
 }
 
 export type MeetingParseResult = MeetingParseOk | MeetingParseError;
 
-// §1405 补令③+§1409 并线改铸·别名表终态四枚（帮助文本只写 supreme·新文档禁用别名形）：
-//   --supreme = canonical（终定正形）
-//   --summit  = 同义级永久别名（唯一同义级·永保）
-//   --hightop = deprecated 容错（§1405 旧固定旗值改铸 supreme 随并线·照通+降级提示）
-//   --tophigh = deprecated 容错（CEO 旧示例词面·照通+降级提示）
-export const MEETING_JOIN_FLAGS = ['--supreme', '--hightop', '--summit', '--tophigh'] as const;
-export const MEETING_JOIN_CANONICAL = '--supreme';
-export const MEETING_JOIN_PERMANENT_ALIAS = '--summit';
-export const MEETING_JOIN_DEPRECATED_FLAGS = ['--hightop', '--tophigh'] as const;
+// §1416 过配裁改铸·别名表全摘（帮助文本只写 supreme 照 §1409 一致向）：
+//   入会词面只认 --supreme 正形——tophigh/hightop/summit 输入=无效词报错（非开门·fail-closed）·
+//   报错文本教正形（CPO 建议·裁纳：错误消息即教学防同错复发）。
+export const MEETING_JOIN_FLAGS = ['--supreme'] as const;
+/** 退役别名词表（§1416 全摘·教学拒语承载面）。 */
+export const MEETING_JOIN_ALIAS_RETIRED = ['--tophigh', '--hightop', '--summit'] as const;
+export const MEETING_JOIN_TEACHING_HINT = '未知会型 {arg}·正形=thc --meeting --supreme（§1416 别名全摘）';
 
 export const MEETING_USAGE = [
   'Usage (meeting·最高会议接入·挂 TCOS council API):',
@@ -108,8 +102,7 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
   let type: string | undefined;
   let toSeat: string | undefined;
   let body: string | undefined;
-  let join = false;             // 入会旗族在（§1405 补令③）
-  let joinDeprecated = false;   // --tophigh 降级提示
+  let join = false;             // 入会旗在（§1405·§1416 后唯 --supreme）
   let list = false;
   let listState: string | undefined;
   let listTo: string | undefined;
@@ -132,8 +125,11 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
     else if (arg === '--type') type = value();
     else if (arg === '--to') toSeat = value();
     else if (arg === '--body') body = value();
-    else if (arg === '--supreme' || arg === '--summit') join = true;   // canonical/同义级永久（§1409 终态）
-    else if (arg === '--hightop' || arg === '--tophigh') { join = true; joinDeprecated = true; }   // deprecated 容错降级（§1409 终态四枚·照通+提示）
+    else if (arg === '--supreme') join = true;   // §1416 全摘后唯一正形
+    else if (arg === '--tophigh' || arg === '--hightop' || arg === '--summit') {
+      // §1416 过配裁：别名词输入=无效词报错（非开门）·报错文本教正形（错误消息即教学）
+      return { ok: false, reason: MEETING_JOIN_TEACHING_HINT.replace('{arg}', arg) };
+    }
     else if (arg === '--list') list = true;
     else if (arg === '--list-state') listState = value();
     else if (arg === '--list-to') listTo = value();
@@ -155,7 +151,6 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
   const okWrap = (action: MeetingAction): MeetingParseOk => ({
     ok: true, action,
     ...(join ? { joinFlag: true } : {}),
-    ...(joinDeprecated ? { joinDeprecated: true } : {}),
   });
 
   if (title !== undefined) {
