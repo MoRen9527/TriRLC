@@ -1,5 +1,8 @@
+#!/usr/bin/env node
 // ── thc bin 入口（DEM-055 批 1 P2.1·v3 §2.1/§2.7 定形）──
 // package bin: "thc" → dist/cli/cli-thc.js（Windows npm 安装自动生成 thc.cmd shim）。
+// Linux npm 安装=裸 symlink→bin 目标必须自带 node shebang（与 dist/cli.js 同形；
+// 2026-12-28 TOS 部署实锚：无 shebang 则 Linux shim 被 bash 当 shell 跑=JS 语法错）。
 // 复用 parseThcArgs 语法层（help 即真源）；执行体接线：
 //   --version/--help → 直出；
 //   域模式/命名会话 → P2.3 域配置+P2.4 执行链（本件先落入口骨架·未接线段显式
