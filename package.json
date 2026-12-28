@@ -63,5 +63,9 @@
   },
   "allowScripts": {
     "esbuild": true
-  }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ]
 }
