@@ -3,7 +3,7 @@
 // 形态勘正链：CTO 定④独立 bin trilc-install → §1162 CEO 令再勘=**thc install 子命令形（终）**——
 // 本文件=实现模块（函数族导出·cli-thc.ts install 分派调·bin 形无）。
 // 架构硬性约束（令文）：控制面/业务面分离——本安装器=控制面（机器初始化）·业务面（域启用）
-// 运行时经 `thc TOS/...` 选域·本 CLI 零域绑定。
+// 运行时经 `thc tcos/...` 选域·本 CLI 零域绑定。
 //
 // 步骤链（六步）：
 //   I1 前置检查（node/git/curl——缺则提示引导·node 自动装属 I6）
@@ -13,7 +13,7 @@
 //   I5 openssh 检查（已装跳过·缺则装）
 //   I6 keeper Linux 形（systemd unit）/Windows 形（schtasks 照 trilc daemon 现役族）——定③纳入本窗
 //
-// 验收门四条（CTO 卷 §五）：一次通/效果锚（thc TOS 可见此机=人工档后 TOS 侧实证）/幂等重跑（已装跳过）/留痕（逐步骤行）。
+// 验收门四条（CTO 卷 §五）：一次通/效果锚（thc tcos 可见此机=人工档后 TOS 侧实证）/幂等重跑（已装跳过）/留痕（逐步骤行）。
 // D-46：值面（密钥私钥）零打印——公钥面显出合规（公钥=公开面）。
 
 import { createInterface } from 'node:readline';
@@ -197,7 +197,7 @@ function i4KeyPair(tosHost: string): boolean {
   log(`I4 公钥本地档：${keyPath}.pub`);
   const pubArchive = join(sshDir, 'tos-pubkey-to-register.txt');
   writeFileSync(pubArchive, `${pub}\n`, 'utf-8');
-  log(`I4 OK: 公钥显出+本地档（${pubArchive}）——人工录 TOS 后=效果锚达成路径（thc TOS 可见此机）`);
+  log(`I4 OK: 公钥显出+本地档（${pubArchive}）——人工录 TOS 后=效果锚达成路径（thc tcos 可见此机）`);
   return true;
 }
 
@@ -303,7 +303,7 @@ function report(): number {
     log(`${r.ok ? '✓' : '✗'} ${r.step}${r.note ? ` — ${r.note}` : ''}`);
     if (!r.ok) failed++;
   }
-  log(`=== ${results.length - failed}/${results.length} 步过（${failed} fail）——效果锚（thc TOS 可见此机）=I4 公钥人工录 TOS 后实证 ===`);
+  log(`=== ${results.length - failed}/${results.length} 步过（${failed} fail）——效果锚（thc tcos 可见此机）=I4 公钥人工录 TOS 后实证 ===`);
   return failed > 0 ? 1 : 0;
 }
 

@@ -1,6 +1,6 @@
 // T1 会议室接入白盒（§1314②·CEO 大令 09:51·CTO 合流令 2026-12-28·2026-12-28）
 // 覆盖: args 解析案族（--meeting 旗/命令族 MVP 映射/互斥 fail-closed/缺参拒）+
-// HTTP client mock 案族（五命令族→TOS council API 面断言+双头鉴权+exitCode 判读）+
+// HTTP client mock 案族（五命令族→TCOS council API 面断言+双头鉴权+exitCode 判读）+
 // REPL 尽力档映射。
 // 参照轨=supreme-council.ts 五端点（TriCompany/src/os/·V1 骨架 CV1 smoke 实锚）。
 import test from 'node:test';
@@ -137,11 +137,11 @@ test('MT-H2 list/ruling/state mock 三面：GET query 拼形+POST 路径+4xx→e
   assert.match(st.output, /state_transition_invalid/);
 });
 
-test('MT-H3 TOS 不可达：exit3+活性候查读数（零静默假成功）', async () => {
+test('MT-H3 TCOS 不可达：exit3+活性候查读数（零静默假成功·tcos 正形化随改）', async () => {
   const fetchFn = (async () => { throw new Error('ECONNREFUSED'); }) as typeof fetch;
   const r = await runMeetingAction({ action: 'list' }, { fetchFn, baseUrl: 'http://127.0.0.1:8708', token: 't' });
   assert.equal(r.exitCode, 3);
-  assert.match(r.output, /TOS unreachable/);
+  assert.match(r.output, /TCOS unreachable/);
   assert.match(r.output, /活性候查/);
 });
 

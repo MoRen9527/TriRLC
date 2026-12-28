@@ -3,29 +3,36 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseThcArgs, THC_DOMAINS, THC_ENGINES, THC_USAGE } from '../src/cli/thc-args.js';
 
-describe('thc 判定矩阵 — 域模式（五域名·分锚③例1 thc tos 直启）', () => {
-  it('thc tos → 域模式·daemon 恒真·总编排缺省开', () => {
-    const r = parseThcArgs(['tos']);
+describe('thc 判定矩阵 — 域模式（五域名·分锚③例1 thc tcos 直启·CEO 10:38/20:32 勘正正形）', () => {
+  it('thc tcos → 域模式·daemon 恒真·总编排缺省开（旧形 tos 别名照通）', () => {
+    const r = parseThcArgs(['tcos']);
     assert.equal(r.ok, true);
     if (r.ok && r.parsed.mode === 'domain') {
-      assert.equal(r.parsed.domain, 'tos');
+      assert.equal(r.parsed.domain, 'tcos');
       assert.equal(r.parsed.daemon, true);
       assert.equal(r.parsed.orchestrationDefault, true);
     } else assert.fail();
+    // 旧形别名照守（过渡期机器别名·parser 容错）
+    const alias = parseThcArgs(['tos']);
+    assert.equal(alias.ok, true);
+    if (alias.ok && alias.parsed.mode === 'domain') {
+      assert.equal(alias.parsed.orchestrationDefault, true);
+    }
   });
 
-  it('五域名全枚举可解析·非 tos 总编排缺省关', () => {
+  it('五域名全枚举可解析·非 tcos 总编排缺省关（别名 tos 同义照守）', () => {
     for (const d of THC_DOMAINS) {
       const r = parseThcArgs([d]);
       assert.equal(r.ok, true);
       if (r.ok && r.parsed.mode === 'domain') {
-        assert.equal(r.parsed.orchestrationDefault, d === 'tos');
+        assert.equal(r.parsed.orchestrationDefault, d === 'tcos' || d === 'tos');
         assert.equal(r.parsed.daemon, true, '域自动带 daemon 属性');
       }
     }
   });
 
   it('域名 + 额外旗 → 拒（模式互斥）', () => {
+    assert.equal(parseThcArgs(['tcos', '-n', 'x']).ok, false);
     assert.equal(parseThcArgs(['tos', '-n', 'x']).ok, false);
     assert.equal(parseThcArgs(['trirlc', '--daemon']).ok, false);
   });
@@ -122,6 +129,11 @@ describe('thc 判定矩阵 — fail-closed 头形与元旗', () => {
     assert.equal(v.ok && v.parsed.mode === 'version' && v.parsed.version, '1.2.3');
     const h = parseThcArgs(['--help']);
     assert.equal(h.ok && h.parsed.mode === 'help', true);
-    for (const d of THC_DOMAINS) assert.ok(THC_USAGE.includes(d));
+    // tcos 勘正随改（CEO 20:32 训话）：THC_USAGE 文本全 tcos 正形化，'tos'=过渡别名
+    // 零文本出正（MT-A1 照守）——断言只验正形五域，别名不要求出 usage 文本。
+    for (const d of THC_DOMAINS) {
+      if (d === 'tos') continue;
+      assert.ok(THC_USAGE.includes(d));
+    }
   });
 });

@@ -9,9 +9,9 @@
 export const THC_DOMAIN_CONFIG_SCHEMA_VERSION = '1.1.0';
 
 export interface ThcDomainEntry {
-  /** 总编排缺省（v3 §2.2：tos=开·其余=关）。 */
+  /** 总编排缺省（v3 §2.2：tcos=开·其余=关）。 */
   orchestration: boolean;
-  /** 席位档形：dsh-acp（TOS 现役）/ dsh-headless（TriRMC 阶段①）/ thc-resident（TriRLC 14 席常驻）。 */
+  /** 席位档形：dsh-acp（tcos 现役）/ dsh-headless（TriRMC 阶段①）/ thc-resident（TriRLC 14 席常驻）。 */
   seatProfile: 'dsh-acp' | 'dsh-headless' | 'thc-resident' | 'daemon-only';
 }
 
@@ -21,7 +21,7 @@ export interface ThcDomainConfigFile {
   modifiedBy: string;
   /** 签改时刻（ISO·显式配置必填）。 */
   signedAt: string;
-  domains: Partial<Record<'tos' | 'trimmc' | 'trimlc' | 'trirmc' | 'trirlc', ThcDomainEntry>>;
+  domains: Partial<Record<'tcos' | 'tos' | 'trimmc' | 'trimlc' | 'trirmc' | 'trirlc', ThcDomainEntry>>;
   /** P2.5 可选字段（1.1.0·minor）：seatProfile→thc -c 引擎映射（缺省映射=现役形：
    * dsh-acp→dsh-acp/dsh-headless→dsh/thc-resident→thc/daemon-only→(无席)）。
    * 键=seatProfile 枚举·值=ThcEngine 三外引擎之一+thc。 */
@@ -42,6 +42,7 @@ export const DEFAULT_DOMAIN_CONFIG: ThcDomainConfigFile = {
   modifiedBy: 'factory-default',
   signedAt: '2026-12-24T00:00:00+08:00',
   domains: {
+    tcos: { orchestration: true, seatProfile: 'dsh-acp' },   // 域面词正形（CEO 10:38/20:32 勘正·与 tos 机器别名同义同配）
     tos: { orchestration: true, seatProfile: 'dsh-acp' },
     trirmc: { orchestration: false, seatProfile: 'dsh-headless' },
     trirlc: { orchestration: false, seatProfile: 'thc-resident' },

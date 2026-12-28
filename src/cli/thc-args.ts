@@ -6,8 +6,10 @@
 // 引擎四值枚举（v3 §2.6·B3 dsh 类裁已收）：thc（缺省自研）/claude-code/dsh/dsh-acp。
 // 非法组合/未知值 → usage 拒（fail-closed·分锚③三例测化可测）。
 
-export const THC_DOMAINS = ['tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc'] as const;
-export type ThcDomain = (typeof THC_DOMAINS)[number];
+// 域面词正形=tcos（CEO 10:38/20:32 两道勘正·元认知面）；'tos'=过渡期机器别名（parser 容错
+// 照守·CPO 定形卷别名先例形——text 面一律 tcos·别名零文本出正）。
+export const THC_DOMAINS = ['tcos', 'tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc'] as const;
+export type ThcDomain = Exclude<(typeof THC_DOMAINS)[number], 'tos'>;
 
 import { parseMeetingArgs, MEETING_USAGE } from './thc-meeting.js';
 import { parseDaemonArgs, DAEMON_USAGE } from './thc-daemon.js';
@@ -20,7 +22,7 @@ export interface ThcDomainCommand {
   domain: ThcDomain;
   /** 域自动带 daemon 属性（v3 §2.2·不用 --daemon 参数）——恒 true。 */
   daemon: true;
-  /** 总编排缺省随域：tos=开·其余域=关（v3 §2.2）。 */
+  /** 总编排缺省随域：tcos=开·其余域=关（v3 §2.2）。 */
   orchestrationDefault: boolean;
 }
 
@@ -77,7 +79,7 @@ export type ThcParseResult = ThcParseOk | ThcParseError;
 
 export const THC_USAGE = [
   'Usage:',
-  '  thc <domain>                                          域模式（tos|trimmc|trimlc|trirmc|trirlc·域自动带 daemon）',
+  '  thc <domain>                                          域模式（tcos|trimmc|trimlc|trirmc|trirlc·域自动带 daemon）',
   '  thc -n <seat> [-p] [--daemon] [-c <engine>] [--profile <p>] [引擎附加旗...]',
   '      -n <seat>        命名会话（缺省=常驻独立进程·同 claude code -n 形）',
   '      -p               headless 懒拉起持续会话',
@@ -87,7 +89,7 @@ export const THC_USAGE = [
   '  thc --version | --help',
   '',
   'Examples:',
-  '  thc tos                      开 TOS 域（总编排默认开·席位面现役 dsh acp）',
+  '  thc tcos                      开 TCOS 域（总编排默认开·席位面现役 dsh acp）',
   '  thc trirlc                   开 TriRLC 域（daemon+14 席常驻=15 进程试点）',
   '  thc -n t-cos --daemon        守候属性命名常驻会话',
   '  thc -n t-cos -p              headless 懒拉起持续会话',
@@ -141,7 +143,7 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
         mode: 'domain',
         domain: first as ThcDomain,
         daemon: true,
-        orchestrationDefault: first === 'tos',
+        orchestrationDefault: first === 'tcos' || first === 'tos',
       },
     };
   }
@@ -152,7 +154,7 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
     let only: string | undefined;
     let list = false;
     for (let j = 1; j < argv.length; j++) {
-      if (argv[j] === '--tos-host') tosHost = argv[j + 1];
+      if (argv[j] === '--tcos-host' || argv[j] === '--tos-host') tosHost = argv[j + 1];   // 正形 tcos·旧形 tos 别名照通
       if (argv[j] === '--only') only = argv[j + 1];
       if (argv[j] === '--list') list = true;
     }

@@ -1,7 +1,7 @@
 // ── thc 会议室接入（T1·§1314② V 线 CLI 会议室接入·CEO 大令 09:51·CTO 合流令 10:04）──
 // 「最高会议」CLI 命令族——挂 TCOS council API V1 五端点（127.0.0.1:8708·零后端新码·
 // supreme-council.ts 现役五端点直挂·CV1 smoke 实锚）。
-// 入口形定谳=THC 命令形（CEO 修正令 10:02:30·示例 thc tos --meeting --tophigh·
+// 入口形定谳=THC 命令形（CEO 修正令 10:02:30·示例 thc tcos --meeting --tophigh·
 // 正式名候 CPO 定形卷随到随改）；定形卷 §六① 对表：API 为正身·thc 为入口增强。
 // 鉴权：env THC_TOS_TOKEN（x-tos-caller: ceo + x-tos-caller-token 双头·token 配置
 // 指引零值面进包——D-46 照守）；base URL：env THC_TOS_BASE_URL 缺省 127.0.0.1:8708。
@@ -151,7 +151,7 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
   };
 }
 
-// ── HTTP client（TOS council API 面·注入缝测试形） ──
+// ── HTTP client（TCOS council API 面·注入缝测试形） ──
 
 export interface MeetingCliDeps {
   fetchFn?: typeof fetch;
@@ -193,7 +193,7 @@ async function callTos(deps: MeetingCliDeps, method: string, path: string, body?
   } catch (e) {
     return {
       exitCode: 3,
-      output: `thc meeting: TOS unreachable (${e instanceof Error ? e.name : 'Error'}: ${String(e instanceof Error ? e.message : e).slice(0, 120)})——TCOS 8708 活性候查（healthz 面）`,
+      output: `thc meeting: TCOS unreachable (${e instanceof Error ? e.name : 'Error'}: ${String(e instanceof Error ? e.message : e).slice(0, 120)})——TCOS 8708 活性候查（healthz 面）`,
     };
   }
 }
