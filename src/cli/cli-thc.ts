@@ -36,6 +36,11 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
     const code = await runInstallCli(installArgs);
     return { exitCode: code, output: '' };
   }
+  // T1·§1314②：会议室命令族分派（thc tos --meeting …·实现体 thc-meeting.ts 模块·挂 TCOS council API）
+  if (r.parsed.mode === 'meeting') {
+    const { runMeetingAction } = await import('./thc-meeting.js');
+    return runMeetingAction(r.parsed.action);
+  }
   // P2.3/P2.4 执行体接线前：显式 not-wired（退出码 2=可测判据·防静默假成功）
   if (r.parsed.mode === 'domain') {
     return { exitCode: 2, output: `thc: domain mode (${r.parsed.domain}) not wired yet — P2.3/P2.4 pending (daemon=${r.parsed.daemon}, orchestrationDefault=${r.parsed.orchestrationDefault})` };

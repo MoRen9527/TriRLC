@@ -9,6 +9,8 @@
 export const THC_DOMAINS = ['tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc'] as const;
 export type ThcDomain = (typeof THC_DOMAINS)[number];
 
+import { parseMeetingArgs, MEETING_USAGE } from './thc-meeting.js';
+
 export const THC_ENGINES = ['thc', 'claude-code', 'dsh', 'dsh-acp'] as const;
 export type ThcEngine = (typeof THC_ENGINES)[number];
 
@@ -47,7 +49,7 @@ export interface ThcInstallCommand {
   list?: boolean;
 }
 
-export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand;
+export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand | import('./thc-meeting.js').MeetingCommand;
 
 export interface ThcVersionInfo {
   mode: 'version';
@@ -100,6 +102,13 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
   // 域模式：第一参=五域名之一；域模式与命名会话模式互斥（域名 + -n=拒）
   if ((THC_DOMAINS as readonly string[]).includes(first)) {
     const rest = argv.slice(1);
+    // T1·§1314②：thc tos --meeting …=会议室命令族（tos 域挂 council API·其余域=拒·现役形照守）
+    if (rest[0] === '--meeting') {
+      if (first !== 'tos') return fail(`--meeting is tos-domain only (got: ${first}) — 「最高会议」挂 TCOS council API`);
+      const m = parseMeetingArgs(rest.slice(1));
+      if (!m.ok) return fail(`meeting: ${m.reason}\n\n${MEETING_USAGE}`);
+      return { ok: true, parsed: { mode: 'meeting', domain: 'tos', action: m.action } };
+    }
     if (rest.length > 0) return fail(`domain mode takes no extra flags (got: ${rest.join(' ')}) — domain and named-session modes are mutually exclusive`);
     return {
       ok: true,
