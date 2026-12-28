@@ -11,8 +11,13 @@
 export const THC_DOMAINS = ['tcos', 'tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc'] as const;
 export type ThcDomain = Exclude<(typeof THC_DOMAINS)[number], 'tos'>;
 
-import { parseMeetingArgs, MEETING_USAGE } from './thc-meeting.js';
+import { parseMeetingArgs, MEETING_USAGE, MEETING_JOIN_FLAGS } from './thc-meeting.js';
 import { parseDaemonArgs, DAEMON_USAGE } from './thc-daemon.js';
+
+// §1405 补令①：--meeting 顶层化=第五模式旗族（与 domain/named/version/help 并列·域词元零需·隐含 tcos）
+const MEETING_TOP_FLAGS = ['--meeting', ...MEETING_JOIN_FLAGS] as const;
+const isMeetingTopFlag = (s: string | undefined): boolean =>
+  s !== undefined && (MEETING_TOP_FLAGS as readonly string[]).includes(s);
 
 export const THC_ENGINES = ['thc', 'claude-code', 'dsh', 'dsh-acp'] as const;
 export type ThcEngine = (typeof THC_ENGINES)[number];
@@ -86,9 +91,11 @@ export const THC_USAGE = [
   '      --daemon         守候属性独占进程（无 --daemon 不是守候进程）',
   '      -c <engine>      引擎切换（thc|claude-code|dsh|dsh-acp·缺省=thc；-c 出现⇒THC 作 watchdog+注册/投递壳）',
   '      --profile <p>    dsh-acp 池席 profile（如 acp-<seat>）',
+  '  thc --meeting | --supreme [动作旗...]         最高会议接入（tcos 域·入会即恢复 journal 尾段内建·详 --help）',
   '  thc --version | --help',
   '',
   'Examples:',
+  '  thc --supreme                 入最高会议（journal 尾段先吐·恢复缺省内建）',
   '  thc tcos                      开 TCOS 域（总编排默认开·席位面现役 dsh acp）',
   '  thc trirlc                   开 TriRLC 域（daemon+14 席常驻=15 进程试点）',
   '  thc -n t-cos --daemon        守候属性命名常驻会话',
@@ -105,13 +112,38 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
   if (first === '--version') return { ok: true, parsed: { mode: 'version', version } };
   if (first === '--help' || first === '-h') return { ok: true, parsed: { mode: 'help' } };
 
-  // T1·§1314②（CEO 10:38 勘正前置）：thc tcos --meeting …=会议室命令族——**域面词=tcos
-  // 元认知面（非 THC_DOMAINS 机器名面·独立前置判）**；旧形 thc tos --meeting=过渡期别名
-  // 照通（CPO 定形卷别名先例形·不断手）；其余域=拒；纯开域模式（无 --meeting）零触照守。
-  if ((first === 'tcos' || first === 'tos') && rest0() === '--meeting') {
-    const m = parseMeetingArgs(argv.slice(2));
+  // §1405 补令①·§1409 并线改铸：--meeting 顶层化——thc --meeting / thc --supreme 直入
+  // （域词元零需·隐含 tcos 正形；终定正形卡=thc --meeting --supreme·旗值 supreme 改铸随施工并线）
+  if (isMeetingTopFlag(first)) {
+    // '--meeting'=模式选择器（剥）·入会旗族=标记自身（保留重入 parse——防旗面吞没）
+    const m = parseMeetingArgs(first === '--meeting' ? argv.slice(1) : [first, ...argv.slice(1)]);
     if (!m.ok) return fail(`meeting: ${m.reason}\n\n${MEETING_USAGE}`);
-    return { ok: true, parsed: { mode: 'meeting', domain: first === 'tcos' ? 'tcos' : 'tos', action: m.action } };
+    return {
+      ok: true,
+      parsed: {
+        mode: 'meeting', domain: 'tcos', action: m.action,
+        ...(m.joinFlag ? { joinFlag: true } : {}),
+        ...(m.joinDeprecated ? { joinDeprecated: true } : {}),
+      },
+    };
+  }
+
+  // T1·§1314②（CEO 10:38 勘正前置）：thc tcos --meeting …=域显式形照守——**域面词=tcos
+  // 元认知面（非 THC_DOMAINS 机器名面·独立前置判）**；旧形 thc tos --meeting=过渡期别名
+  // 照通（CPO 定形卷别名先例形·不断手）；§1405 扩：域显式+入会旗族（thc tcos --supreme …）同门；
+  // 其余域=拒；纯开域模式零触照守。
+  if ((first === 'tcos' || first === 'tos') && isMeetingTopFlag(rest0())) {
+    const flag = rest0()!;
+    const m = parseMeetingArgs(flag === '--meeting' ? argv.slice(2) : [flag, ...argv.slice(2)]);
+    if (!m.ok) return fail(`meeting: ${m.reason}\n\n${MEETING_USAGE}`);
+    return {
+      ok: true,
+      parsed: {
+        mode: 'meeting', domain: first === 'tcos' ? 'tcos' : 'tos', action: m.action,
+        ...(m.joinFlag ? { joinFlag: true } : {}),
+        ...(m.joinDeprecated ? { joinDeprecated: true } : {}),
+      },
+    };
   }
 
   // 域模式：第一参=五域名之一；域模式与命名会话模式互斥（域名 + -n=拒）
@@ -125,12 +157,13 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
     }
     // （meeting 正形判=前置独立分支承载·CEO 10:38 勘正形——此处旧域内分支已撤防双源拒语）
     if (rest.length > 0) {
-      // ②meeting 域专属 route 硬门（§1413 施工形②·fail-closed 入口形）：非 tcos/tos 域带
-      // --meeting=专属拒答语+exit 2 可测判据（parseThcArgs 层入口形·防通用拒语埋没语义）
-      if (rest.includes('--meeting')) {
+      // ②meeting 域专属 route 硬门（§1413 施工形②·§1405 扩入会旗族·fail-closed 入口形）：
+      // 非 tcos/tos 域带 --meeting/入会旗族=专属拒答语+exit 2 可测判据
+      const meetingFlag = rest.find((f) => (MEETING_TOP_FLAGS as readonly string[]).includes(f));
+      if (meetingFlag !== undefined) {
         return {
           ok: false,
-          reason: `meeting=tcos 域专属·请用 thc tcos --meeting（got: ${first} --meeting）`,
+          reason: `meeting=tcos 域专属·请用 thc tcos --meeting（got: ${first} ${meetingFlag}）`,
           usage: THC_USAGE,
           exitCode: 2,
         };

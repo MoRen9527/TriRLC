@@ -5,8 +5,8 @@
 // 参照轨=supreme-council.ts 五端点（TriCompany/src/os/·V1 骨架 CV1 smoke 实锚）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseThcArgs } from '../src/cli/thc-args.js';
-import { parseMeetingArgs, runMeetingAction, mapNaturalToAction, type MeetingCliDeps } from '../src/cli/thc-meeting.js';
+import { parseThcArgs, THC_USAGE } from '../src/cli/thc-args.js';
+import { parseMeetingArgs, runMeetingAction, mapNaturalToAction, MEETING_USAGE, type MeetingCliDeps } from '../src/cli/thc-meeting.js';
 
 // ── args 解析案族 ──
 
@@ -40,14 +40,17 @@ test('MT-A1 --meeting 旗挂 tcos 域（CEO 10:38 勘正）：thc tcos --meeting
   }
 });
 
-test('MT-A2 命令族 MVP 映射四面：send/list/ruling/state 各形+tophigh 标注', () => {
-  // send+tophigh（示例名·kind:tophigh 标注·正式名候 CPO）
-  const s = parseMeetingArgs(['--title', 'T', '--tophigh']);
+test('MT-A2 命令族 MVP 映射四面：send/list/ruling/state 各形+kind 标注（§1405 词面收编随改）', () => {
+  // §1405 补令③：--tophigh 收编入会旗族（deprecated）——kind:tophigh 标注改 --type 承载
+  const s = parseMeetingArgs(['--title', 'T', '--type', 'tophigh']);
   assert.equal(s.ok, true);
   if (s.ok && s.action.action === 'send') {
-    assert.equal(s.action.tophigh, true);
     assert.equal(s.action.type, 'tophigh');
   }
+  // send 缺省 kind=流转
+  const s2 = parseMeetingArgs(['--title', 'T']);
+  assert.equal(s2.ok, true);
+  if (s2.ok && s2.action.action === 'send') assert.equal(s2.action.type, '流转');
   // list+过滤
   const l = parseMeetingArgs(['--list', '--list-state', 'pending', '--list-to', 'm-fsd']);
   assert.equal(l.ok, true);
@@ -200,4 +203,153 @@ test('MT-G3 exit 2 消费形：runThcCli 层 meeting 拒→exitCode 2 输出（�
   // 对照：通用拒（无 --meeting 语境）仍 exit 1
   const r2 = await runThcCli(['trimmc', '--bogus-flag']);
   assert.equal(r2.exitCode, 1);
+});
+
+// ── §1405 入会旗族扩案（MT-J·--meeting 顶层化第五模式+supreme canonical+journal 前置内建）──
+
+test('MT-J1 --meeting 顶层化第五模式：thc --meeting 直入（域词元零需·隐含 tcos 正形）', () => {
+  const r = parseThcArgs(['--meeting', '--title', '顶层形']);
+  assert.equal(r.ok, true);
+  if (r.ok && r.parsed.mode === 'meeting') {
+    assert.equal(r.parsed.domain, 'tcos');              // 域省略=tcos 正形
+    assert.equal(r.parsed.action.action, 'send');
+    assert.equal(r.parsed.joinFlag, undefined);         // --meeting=模式旗非入会旗（零 journal 前置）
+  }
+});
+
+test('MT-J2 --supreme canonical 入会（join-only·隐含 tcos）', () => {
+  const r = parseThcArgs(['--supreme']);
+  assert.equal(r.ok, true);
+  if (r.ok && r.parsed.mode === 'meeting') {
+    assert.equal(r.parsed.domain, 'tcos');
+    assert.equal(r.parsed.action.action, 'join');
+    assert.equal(r.parsed.joinFlag, true);
+  }
+});
+
+test('MT-J3 别名表终态（§1409 改铸）：--summit 同义级永久（零降级）·--hightop deprecated 降级', () => {
+  const summit = parseThcArgs(['--summit', '--title', 'x']);
+  assert.equal(summit.ok, true);
+  if (summit.ok && summit.parsed.mode === 'meeting') {
+    assert.equal(summit.parsed.joinFlag, true);
+    assert.equal(summit.parsed.joinDeprecated, undefined);   // 同义级永久·零降级提示
+  }
+  const hightop = parseThcArgs(['--hightop']);
+  assert.equal(hightop.ok, true);
+  if (hightop.ok && hightop.parsed.mode === 'meeting') {
+    assert.equal(hightop.parsed.joinFlag, true);
+    assert.equal(hightop.parsed.joinDeprecated, true);       // §1409 改铸：deprecated 容错
+  }
+});
+
+test('MT-J4 --tophigh deprecated 降级：照通+joinFlag+joinDeprecated 提示面', () => {
+  const r = parseThcArgs(['--tophigh']);
+  assert.equal(r.ok, true);
+  if (r.ok && r.parsed.mode === 'meeting') {
+    assert.equal(r.parsed.joinFlag, true);
+    assert.equal(r.parsed.joinDeprecated, true);
+  }
+});
+
+test('MT-J5 join 入会=journal 尾段吐出（tail 20 缺省边界·现役端点直挂断言）', async () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({ event: `e${i + 1}` }));
+  const calls: string[] = [];
+  const fetchFn = (async (url: unknown) => {
+    calls.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ ok: true, log: rows }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const r = await runMeetingAction({ action: 'join' }, { fetchFn, token: 't' });
+  assert.equal(r.exitCode, 0);
+  assert.match(r.output, /journal 尾段/);
+  assert.match(r.output, /最近 20 条/);                // tail 20 缺省边界
+  assert.match(r.output, /"e25"/);                      // 尾段含最新条
+  assert.doesNotMatch(r.output, /"e5"/);                // 旧条被 tail 切除（25−20=5 条前置切）
+  assert.match(calls[0]!, /\/v1\/council\/log/);        // 现役端点直挂零后端码
+});
+
+test('MT-J6 入会+发信组合：尾段先吐+send 照发（先 log 后 messages 时序断言）', async () => {
+  const calls: string[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string }) => {
+    const u = String(url);
+    calls.push(`${init?.method ?? 'GET'} ${u.split('?')[0]}`);
+    if (u.includes('/v1/council/log')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, log: [{ event: 'recent' }] }) } as unknown as Response;
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, id: 'm-1' }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const r = await runMeetingAction(
+    { action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' },
+    { fetchFn, token: 't' },
+    { journalPrelude: true },   // joinFlag 消费形（cli-thc 透传）
+  );
+  assert.equal(r.exitCode, 0);
+  assert.match(r.output, /journal 尾段/);
+  assert.match(r.output, /"m-1"/);
+  assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);          // 先尾段
+  assert.match(calls[1]!, /^POST .*\/v1\/council\/messages$/);    // 后发信（继续交互）
+});
+
+test('MT-J7 尾段读取失败不阻动作（继续交互降级态·exitCode 以动作为准）', async () => {
+  const fetchFn = (async (url: unknown, init?: { method?: string }) => {
+    if (String(url).includes('/v1/council/log')) throw new Error('ECONNREFUSED');
+    return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const r = await runMeetingAction(
+    { action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' },
+    { fetchFn, token: 't' },
+    { journalPrelude: true },
+  );
+  assert.equal(r.exitCode, 0, '尾段失败不阻发信（exitCode 以动作为准）');
+  assert.match(r.output, /读取失败/);
+  assert.match(r.output, /继续交互/);
+});
+
+test('MT-J8 域显式+入会旗照通/非 tcos 域拒（专属门扩入会旗族·拒答语面照守）', () => {
+  const ok = parseThcArgs(['tcos', '--supreme', '--title', 'x']);
+  assert.equal(ok.ok, true);
+  const tosAlias = parseThcArgs(['tos', '--hightop']);
+  assert.equal(tosAlias.ok, true);                    // 域别名+入会别名双照守
+  const rej = parseThcArgs(['trimmc', '--supreme']);
+  assert.equal(rej.ok, false);
+  if (!rej.ok) {
+    assert.match(rej.reason, /meeting=tcos 域专属/);
+    assert.equal(rej.exitCode, 2);
+  }
+});
+
+test('MT-J9 named mode 零动：--supreme 在 named 语境=引擎附加旗透传（非入会）', () => {
+  const r = parseThcArgs(['-n', 'x', '--supreme']);
+  assert.equal(r.ok, true);
+  if (r.ok && r.parsed.mode === 'named') {
+    assert.deepEqual(r.parsed.engineExtraArgs, ['--supreme']);   // named 分支零动照守
+  }
+});
+
+test('MT-J10 帮助文本只写 supreme（别名零文本出正）+usage 第五模式行在', () => {
+  assert.match(THC_USAGE, /--supreme/);
+  assert.match(THC_USAGE, /--meeting/);
+  assert.doesNotMatch(THC_USAGE, /--hightop|--tophigh|--summit/);   // 帮助只写 supreme
+  assert.match(MEETING_USAGE, /thc --supreme/);
+  assert.doesNotMatch(MEETING_USAGE, /--hightop|--tophigh|--summit/);
+});
+
+test('MT-J11 §1409 终定正形卡+别名表终态四枚全谱', () => {
+  // 终定正形卡=thc --meeting --supreme（两旗组合·旗值 supreme 改铸终定）
+  const card = parseThcArgs(['--meeting', '--supreme']);
+  assert.equal(card.ok, true);
+  if (card.ok && card.parsed.mode === 'meeting') {
+    assert.equal(card.parsed.domain, 'tcos');
+    assert.equal(card.parsed.joinFlag, true);
+    assert.equal(card.parsed.joinDeprecated, undefined);
+  }
+  // 终态四枚全谱：supreme/summit 零降级·hightop/tophigh 降级提示（deprecated 容错照通）
+  const tiers = [['--supreme', false], ['--summit', false], ['--hightop', true], ['--tophigh', true]] as const;
+  for (const [flag, deprecated] of tiers) {
+    const r = parseThcArgs([flag]);
+    assert.equal(r.ok, true, `${flag} 照通`);
+    if (r.ok && r.parsed.mode === 'meeting') {
+      assert.equal(r.parsed.action.action, 'join', `${flag} → join`);
+      assert.equal(r.parsed.joinDeprecated === true, deprecated, `${flag} 降级面=${deprecated}`);
+    }
+  }
 });
