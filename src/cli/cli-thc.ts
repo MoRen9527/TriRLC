@@ -55,7 +55,10 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
 }
 
 // 直跑入口（dist/cli-thc.js 被作 thc 命令执行时）
-if (process.argv[1] && (process.argv[1].endsWith('cli-thc.js') || process.argv[1].endsWith('cli-thc.ts'))) {
+// Linux npm 安装=裸 symlink（argv[1]=…/bin/thc）→守卫须兼认安装 bin 名；
+// Windows npm shim 经 node 实路径调用（argv[1]=…cli-thc.js）→endsWith 形仍覆盖。
+const __thcBin = process.argv[1] ? process.argv[1].replace(/\\/g, '/').split('/').pop() : '';
+if (__thcBin === 'cli-thc.js' || __thcBin === 'cli-thc.ts' || __thcBin === 'thc') {
   void runThcCli(process.argv.slice(2)).then(({ exitCode, output }) => {
     if (output) console.log(output);
     process.exit(exitCode);
