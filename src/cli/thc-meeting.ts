@@ -43,7 +43,7 @@ export type MeetingAction = MeetingSendArgs | MeetingListArgs | MeetingRulingArg
 
 export interface MeetingCommand {
   mode: 'meeting';
-  domain: 'tos';
+  domain: 'tcos' | 'tos';   // 正形=tcos（CEO 10:38 域面词勘正·元认知面）·旧形 tos=过渡期别名照通
   action: MeetingAction;
 }
 
@@ -56,13 +56,14 @@ export type MeetingParseResult = { ok: true; action: MeetingAction } | MeetingPa
 
 export const MEETING_USAGE = [
   'Usage (meeting·最高会议命令族·挂 TCOS council API):',
-  '  thc tos --meeting --title <T> [--objective <O>] [--type <kind>] [--to <seat>] [--body <B>] [--tophigh]',
+  '  thc tcos --meeting --title <T> [--objective <O>] [--type <kind>] [--to <seat>] [--body <B>] [--tophigh]',
   '      收件（POST /v1/council/messages·--tophigh=最高会议标注·示例名候 CPO）',
-  '  thc tos --meeting --list [--state <pending|ruling_done|executing|reported|closed>] [--to <seat>]',
+  '      （旧形 thc tos --meeting …=过渡期同义别名照通·CPO 定形卷别名先例形）',
+  '  thc tcos --meeting --list [--state <pending|ruling_done|executing|reported|closed>] [--to <seat>]',
   '      列表读数（GET /v1/council/messages·对象面过滤）',
-  '  thc tos --meeting --ruling <msg_id> --decision <D> [--note <N>]',
+  '  thc tcos --meeting --ruling <msg_id> --decision <D> [--note <N>]',
   '      裁决落卷（POST /v1/council/messages/:id/ruling·候裁→已裁）',
-  '  thc tos --meeting --state <msg_id> <to> [--note <N>] [--brief <B>]',
+  '  thc tcos --meeting --state <msg_id> <to> [--note <N>] [--brief <B>]',
   '      流转推进（POST /v1/council/messages/:id/state·合法迁移表 fail-closed）',
   '',
   'Env: THC_TOS_TOKEN（必配·x-tos-caller-token 值面·零值面进包照守）·',

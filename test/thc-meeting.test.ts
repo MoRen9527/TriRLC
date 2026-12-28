@@ -10,11 +10,12 @@ import { parseMeetingArgs, runMeetingAction, mapNaturalToAction, type MeetingCli
 
 // ── args 解析案族 ──
 
-test('MT-A1 --meeting 旗挂 tos 域：thc tos --meeting --title → meeting 模式·其余域=拒', () => {
-  const r = parseThcArgs(['tos', '--meeting', '--title', 'V 线派工信封', '--type', '流转']);
+test('MT-A1 --meeting 旗挂 tcos 域（CEO 10:38 勘正）：thc tcos --meeting --title → meeting 模式·旧形 tos 别名照通·其余域=拒', () => {
+  // 正形：thc tcos --meeting（域面词=tcos 元认知面·CEO 10:38 勘正）
+  const r = parseThcArgs(['tcos', '--meeting', '--title', 'V 线派工信封', '--type', '流转']);
   assert.equal(r.ok, true);
   if (r.ok && r.parsed.mode === 'meeting') {
-    assert.equal(r.parsed.domain, 'tos');
+    assert.equal(r.parsed.domain, 'tcos');
     assert.equal(r.parsed.action.action, 'send');
     if (r.parsed.action.action === 'send') {
       assert.equal(r.parsed.action.title, 'V 线派工信封');
@@ -24,10 +25,16 @@ test('MT-A1 --meeting 旗挂 tos 域：thc tos --meeting --title → meeting 模
   } else {
     assert.fail('应解析为 meeting 模式');
   }
-  // 其余域=拒（--meeting is tos-domain only）
+  // 别名容错照守：旧形 thc tos --meeting 过渡期同义照通（不断手·CPO 定形卷别名先例形）
+  const alias = parseThcArgs(['tos', '--meeting', '--title', '旧形别名案']);
+  assert.equal(alias.ok, true);
+  if (alias.ok && alias.parsed.mode === 'meeting') {
+    assert.equal(alias.parsed.domain, 'tos');
+  }
+  // 其余域=拒（--meeting is tcos-domain only）
   const r2 = parseThcArgs(['trimmc', '--meeting', '--title', 'x']);
   assert.equal(r2.ok, false);
-  if (!r2.ok) assert.match(r2.reason, /tos-domain only/);
+  if (!r2.ok) assert.match(r2.reason, /tcos-domain only/);
 });
 
 test('MT-A2 命令族 MVP 映射四面：send/list/ruling/state 各形+tophigh 标注', () => {

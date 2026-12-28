@@ -96,18 +96,30 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
   const fail = (reason: string): ThcParseError => ({ ok: false, reason, usage: THC_USAGE });
   if (argv.length === 0) return fail('no arguments');
   const first = argv[0]!;
+  const rest0 = (): string | undefined => argv[1];
   if (first === '--version') return { ok: true, parsed: { mode: 'version', version } };
   if (first === '--help' || first === '-h') return { ok: true, parsed: { mode: 'help' } };
+
+  // T1·§1314②（CEO 10:38 勘正前置）：thc tcos --meeting …=会议室命令族——**域面词=tcos
+  // 元认知面（非 THC_DOMAINS 机器名面·独立前置判）**；旧形 thc tos --meeting=过渡期别名
+  // 照通（CPO 定形卷别名先例形·不断手）；其余域=拒；纯开域模式（无 --meeting）零触照守。
+  if ((first === 'tcos' || first === 'tos') && rest0() === '--meeting') {
+    const m = parseMeetingArgs(argv.slice(2));
+    if (!m.ok) return fail(`meeting: ${m.reason}\n\n${MEETING_USAGE}`);
+    return { ok: true, parsed: { mode: 'meeting', domain: first === 'tcos' ? 'tcos' : 'tos', action: m.action } };
+  }
 
   // 域模式：第一参=五域名之一；域模式与命名会话模式互斥（域名 + -n=拒）
   if ((THC_DOMAINS as readonly string[]).includes(first)) {
     const rest = argv.slice(1);
-    // T1·§1314②：thc tos --meeting …=会议室命令族（tos 域挂 council API·其余域=拒·现役形照守）
+    // T1·§1314②：thc tcos --meeting …=会议室命令族（CEO 10:38 勘正：域面词=tcos 元认知面
+    // 非 tos 机器名·别名容错照守=旧形 thc tos --meeting 过渡期同义照通·CPO 定形卷别名先例形；
+    // 其余域=拒·纯开域模式零触照守）
     if (rest[0] === '--meeting') {
-      if (first !== 'tos') return fail(`--meeting is tos-domain only (got: ${first}) — 「最高会议」挂 TCOS council API`);
+      if (first !== 'tcos' && first !== 'tos') return fail(`--meeting is tcos-domain only (got: ${first}) — 「最高会议」挂 TCOS council API（正形 thc tcos --meeting·旧形 tos 过渡期别名照通）`);
       const m = parseMeetingArgs(rest.slice(1));
       if (!m.ok) return fail(`meeting: ${m.reason}\n\n${MEETING_USAGE}`);
-      return { ok: true, parsed: { mode: 'meeting', domain: 'tos', action: m.action } };
+      return { ok: true, parsed: { mode: 'meeting', domain: first === 'tcos' ? 'tcos' : 'tos', action: m.action } };
     }
     if (rest.length > 0) return fail(`domain mode takes no extra flags (got: ${rest.join(' ')}) — domain and named-session modes are mutually exclusive`);
     return {
