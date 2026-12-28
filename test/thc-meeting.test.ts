@@ -31,10 +31,13 @@ test('MT-A1 --meeting 旗挂 tcos 域（CEO 10:38 勘正）：thc tcos --meeting
   if (alias.ok && alias.parsed.mode === 'meeting') {
     assert.equal(alias.parsed.domain, 'tos');
   }
-  // 其余域=拒（--meeting is tcos-domain only）
+  // 其余域=拒（②meeting 域专属 route 硬门·专属拒答语+exit 2 可测判据）
   const r2 = parseThcArgs(['trimmc', '--meeting', '--title', 'x']);
   assert.equal(r2.ok, false);
-  if (!r2.ok) assert.match(r2.reason, /tcos-domain only/);
+  if (!r2.ok) {
+    assert.match(r2.reason, /meeting=tcos 域专属/);
+    assert.equal(r2.exitCode, 2);
+  }
 });
 
 test('MT-A2 命令族 MVP 映射四面：send/list/ruling/state 各形+tophigh 标注', () => {
@@ -159,4 +162,42 @@ test('MT-R1 REPL 最小映射：/list=列表·批/准 起=裁决·其余=收件'
   if (send.ok && send.action.action === 'send') {
     assert.match(send.action.title, /V 线毕报/);
   }
+});
+
+// ── ②meeting 域专属 route 硬门三案族（§1413 施工形②·exit 2 可测判据） ──
+
+test('MT-G1 三域拒案：trimmc/trimlc/trirmc + --meeting → 专属拒答语+exitCode 2', () => {
+  for (const domain of ['trimmc', 'trimlc', 'trirmc']) {
+    const r = parseThcArgs([domain, '--meeting', '--title', 'x']);
+    assert.equal(r.ok, false, `${domain} 应拒`);
+    if (!r.ok) {
+      assert.match(r.reason, /meeting=tcos 域专属/);
+      assert.match(r.reason, /请用 thc tcos --meeting/);
+      assert.equal(r.exitCode, 2, `${domain} 拒应 exit 2 可测判据`);
+    }
+  }
+});
+
+test('MT-G2 tcos 正形通（硬门不误伤）+trirlc 亦拒（五域全谱）', () => {
+  const okCase = parseThcArgs(['tcos', '--meeting', '--title', 'x']);
+  assert.equal(okCase.ok, true);
+  const trirlc = parseThcArgs(['trirlc', '--meeting']);
+  assert.equal(trirlc.ok, false);
+  if (!trirlc.ok) {
+    assert.match(trirlc.reason, /meeting=tcos 域专属/);
+    assert.equal(trirlc.exitCode, 2);
+  }
+  // 旧形 tos 别名照通（勘正双保险不破）
+  const alias = parseThcArgs(['tos', '--meeting', '--title', 'x']);
+  assert.equal(alias.ok, true);
+});
+
+test('MT-G3 exit 2 消费形：runThcCli 层 meeting 拒→exitCode 2 输出（非通用 exit1）', async () => {
+  const { runThcCli } = await import('../src/cli/cli-thc.js');
+  const r = await runThcCli(['trimmc', '--meeting', '--title', 'x']);
+  assert.equal(r.exitCode, 2, 'meeting 专属拒=exit 2（非通用 1·可测判据）');
+  assert.match(r.output, /meeting=tcos 域专属/);
+  // 对照：通用拒（无 --meeting 语境）仍 exit 1
+  const r2 = await runThcCli(['trimmc', '--bogus-flag']);
+  assert.equal(r2.exitCode, 1);
 });

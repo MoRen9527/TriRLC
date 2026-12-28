@@ -10,6 +10,7 @@ export const THC_DOMAINS = ['tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc'] as co
 export type ThcDomain = (typeof THC_DOMAINS)[number];
 
 import { parseMeetingArgs, MEETING_USAGE } from './thc-meeting.js';
+import { parseDaemonArgs, DAEMON_USAGE } from './thc-daemon.js';
 
 export const THC_ENGINES = ['thc', 'claude-code', 'dsh', 'dsh-acp'] as const;
 export type ThcEngine = (typeof THC_ENGINES)[number];
@@ -49,7 +50,7 @@ export interface ThcInstallCommand {
   list?: boolean;
 }
 
-export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand | import('./thc-meeting.js').MeetingCommand;
+export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand | import('./thc-meeting.js').MeetingCommand | import('./thc-daemon.js').DaemonCommand;
 
 export interface ThcVersionInfo {
   mode: 'version';
@@ -68,6 +69,8 @@ export interface ThcParseError {
   ok: false;
   reason: string;
   usage: string;
+  /** 专用退出码（缺省 1·meeting 域专属拒=2 可测判据照 §1413 施工形②） */
+  exitCode?: number;
 }
 
 export type ThcParseResult = ThcParseOk | ThcParseError;
@@ -112,16 +115,26 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
   // 域模式：第一参=五域名之一；域模式与命名会话模式互斥（域名 + -n=拒）
   if ((THC_DOMAINS as readonly string[]).includes(first)) {
     const rest = argv.slice(1);
-    // T1·§1314②：thc tcos --meeting …=会议室命令族（CEO 10:38 勘正：域面词=tcos 元认知面
-    // 非 tos 机器名·别名容错照守=旧形 thc tos --meeting 过渡期同义照通·CPO 定形卷别名先例形；
-    // 其余域=拒·纯开域模式零触照守）
-    if (rest[0] === '--meeting') {
-      if (first !== 'tcos' && first !== 'tos') return fail(`--meeting is tcos-domain only (got: ${first}) — 「最高会议」挂 TCOS council API（正形 thc tcos --meeting·旧形 tos 过渡期别名照通）`);
-      const m = parseMeetingArgs(rest.slice(1));
-      if (!m.ok) return fail(`meeting: ${m.reason}\n\n${MEETING_USAGE}`);
-      return { ok: true, parsed: { mode: 'meeting', domain: first === 'tcos' ? 'tcos' : 'tos', action: m.action } };
+    // ①域化 --daemon 子命令（§1413 施工形①·MVP 三读只读形·五域全通——daemon-url 单源=domain-machines.tsv）
+    if (rest[0] === '--daemon') {
+      const d = parseDaemonArgs(rest.slice(1));
+      if (!d.ok) return fail(`daemon: ${d.reason}\n\n${DAEMON_USAGE}`);
+      return { ok: true, parsed: { mode: 'daemon', domain: first, read: d.command.read } };
     }
-    if (rest.length > 0) return fail(`domain mode takes no extra flags (got: ${rest.join(' ')}) — domain and named-session modes are mutually exclusive`);
+    // （meeting 正形判=前置独立分支承载·CEO 10:38 勘正形——此处旧域内分支已撤防双源拒语）
+    if (rest.length > 0) {
+      // ②meeting 域专属 route 硬门（§1413 施工形②·fail-closed 入口形）：非 tcos/tos 域带
+      // --meeting=专属拒答语+exit 2 可测判据（parseThcArgs 层入口形·防通用拒语埋没语义）
+      if (rest.includes('--meeting')) {
+        return {
+          ok: false,
+          reason: `meeting=tcos 域专属·请用 thc tcos --meeting（got: ${first} --meeting）`,
+          usage: THC_USAGE,
+          exitCode: 2,
+        };
+      }
+      return fail(`domain mode takes no extra flags (got: ${rest.join(' ')}) — domain and named-session modes are mutually exclusive`);
+    }
     return {
       ok: true,
       parsed: {

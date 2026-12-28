@@ -25,7 +25,7 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
   const version = readVersion();
   const r = parseThcArgs(argv, version);
   if (!r.ok) {
-    return { exitCode: 1, output: `thc: ${r.reason}\n\n${r.usage}` };
+    return { exitCode: r.exitCode ?? 1, output: `thc: ${r.reason}\n\n${r.usage}` };
   }
   if (r.parsed.mode === 'version') return { exitCode: 0, output: `thc ${r.parsed.version}` };
   if (r.parsed.mode === 'help') return { exitCode: 0, output: THC_USAGE };
@@ -39,10 +39,15 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
     const code = await runInstallCli(installArgs);
     return { exitCode: code, output: '' };
   }
-  // T1·§1314②：会议室命令族分派（thc tos --meeting …·实现体 thc-meeting.ts 模块·挂 TCOS council API）
+  // T1·§1314②：会议室命令族分派（thc tcos --meeting …·实现体 thc-meeting.ts 模块·挂 TCOS council API）
   if (r.parsed.mode === 'meeting') {
     const { runMeetingAction } = await import('./thc-meeting.js');
     return runMeetingAction(r.parsed.action);
+  }
+  // ①域化 --daemon 子命令分派（§1413 施工形①·MVP 三读·实现体 thc-daemon.ts 模块·domain-machines.tsv 单源消费）
+  if (r.parsed.mode === 'daemon') {
+    const { runDaemonAction } = await import('./thc-daemon.js');
+    return runDaemonAction(r.parsed.domain, r.parsed.read);
   }
   // P2.3/P2.4 执行体接线前：显式 not-wired（退出码 2=可测判据·防静默假成功）
   if (r.parsed.mode === 'domain') {
