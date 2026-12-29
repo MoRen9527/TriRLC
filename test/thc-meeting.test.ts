@@ -248,31 +248,51 @@ test('MT-J4 --tophigh 全摘教学拒（§1416·kind:tophigh 值面走 --type �
   assert.equal(viaType.ok, true);
 });
 
-test('MT-J5 join 入会=journal 尾段吐出（tail 20 缺省边界·现役端点直挂断言）', async () => {
-  const rows = Array.from({ length: 25 }, (_, i) => ({ event: `e${i + 1}` }));
+test('MT-J5 join 入会=journal 尾段渲染形（§1458 卡片/摘要混合·DESC 序尾段正形·两拍方案 Z）', async () => {
+  // DESC 序 mock（照真实 listLog wire——最新在前·§1426 教训：stub 对现役 wire 实勘）
+  const logRows = [
+    { event: 'receive', msg_id: 'CV-9', ts: '2026-12-29T02:00:00Z', detail_json: '{"from":"m-cos","to":"m-cto","kind":"k"}' },
+    { event: 'ruling', msg_id: 'CV-8', ts: '2026-12-29T01:30:00Z', detail_json: '{"decision":"approve","by":"ceo"}' },
+    { event: 'advance:executing', msg_id: 'CV-8', ts: '2026-12-29T01:00:00Z', detail_json: '{}' },
+    { event: 'notify_leg', msg_id: 'CV-9', ts: '2026-12-29T00:30:00Z', detail_json: '{"status":"sent"}' },
+    { event: 'advance:closed', msg_id: 'CV-7', ts: '2026-12-28T23:00:00Z', detail_json: '{}' },
+  ];
+  const msgs = [{ msg_id: 'CV-9', state: 'pending', kind: 'k', from_seat: 'm-cos', to_seat: 'm-cto', subject: '卡片化件' }];
   const calls: string[] = [];
   const fetchFn = (async (url: unknown) => {
-    calls.push(String(url));
-    return { ok: true, status: 200, json: async () => ({ ok: true, log: rows }) } as unknown as Response;
+    const u = String(url);
+    calls.push(u);
+    if (u.includes('/v1/council/log')) return { ok: true, status: 200, json: async () => ({ ok: true, log: logRows }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: msgs }) } as unknown as Response;
   }) as unknown as typeof fetch;
   const r = await runMeetingAction({ action: 'join' }, { fetchFn, token: 't' });
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /journal 尾段/);
-  assert.match(r.output, /最近 20 条/);                // tail 20 缺省边界
-  assert.match(r.output, /"e25"/);                      // 尾段含最新条
-  assert.doesNotMatch(r.output, /"e5"/);                // 旧条被 tail 切除（25−20=5 条前置切）
-  assert.match(calls[0]!, /\/v1\/council\/log/);        // 现役端点直挂零后端码
+  assert.match(r.output, /卡片\/摘要混合形/);
+  assert.match(r.output, /最近 5 条/);
+  // 消息型=卡片（messages 回查命中·subject 全文面）
+  assert.match(r.output, /pending k CV-9·m-cos→m-cto·卡片化件/);
+  // 非消息型=一行摘要族
+  assert.match(r.output, /\[裁决\] CV-8→approve（ceo）·\d\d:\d\d/);
+  assert.match(r.output, /\[流转\] CV-8→executing·\d\d:\d\d/);
+  assert.match(r.output, /\[投递\] CV-9·sent·\d\d:\d\d/);
+  assert.match(r.output, /\[流转\] CV-7→closed·\d\d:\d\d/);
+  // DESC 尾段正形：最新条（CV-9 卡片）在前·最旧（CV-7）在后
+  assert.ok(r.output.indexOf('卡片化件') < r.output.indexOf('CV-7→closed'), '最新在前（DESC 序尾段）');
+  // 两拍方案 Z：先 log 后 messages
+  assert.match(calls[0]!, /\/v1\/council\/log/);
+  assert.match(calls[1]!, /\/v1\/council\/messages/);
 });
 
-test('MT-J6 入会+发信组合：尾段先吐+send 照发（先 log 后 messages 时序断言）', async () => {
+test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→POST 三拍时序断言·方案 Z）', async () => {
   const calls: string[] = [];
   const fetchFn = (async (url: unknown, init?: { method?: string }) => {
     const u = String(url);
     calls.push(`${init?.method ?? 'GET'} ${u.split('?')[0]}`);
     if (u.includes('/v1/council/log')) {
-      return { ok: true, status: 200, json: async () => ({ ok: true, log: [{ event: 'recent' }] }) } as unknown as Response;
+      return { ok: true, status: 200, json: async () => ({ ok: true, log: [{ event: 'receive', msg_id: 'CV-1', detail_json: '{}' }] }) } as unknown as Response;
     }
-    return { ok: true, status: 200, json: async () => ({ ok: true, id: 'm-1' }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: [{ msg_id: 'CV-1', state: 'pending', kind: 'k', from_seat: 'm-cos', to_seat: 'm-fsd', subject: 's' }] }) } as unknown as Response;
   }) as unknown as typeof fetch;
   const r = await runMeetingAction(
     { action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' },
@@ -282,8 +302,9 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（先 log 后 message
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /journal 尾段/);
   assert.match(r.output, /已发送→m-cos·流转·pending/, '§1426 回执视图化随改');
-  assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);          // 先尾段
-  assert.match(calls[1]!, /^POST .*\/v1\/council\/messages$/);    // 后发信（继续交互）
+  assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
+  assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
+  assert.match(calls[2]!, /^POST .*\/v1\/council\/messages$/);     // ③发信（继续交互）
 });
 
 test('MT-J7 尾段读取失败不阻动作（继续交互降级态·exitCode 以动作为准）', async () => {
@@ -394,14 +415,18 @@ test('MT-AT1 @席名 MVP 单 @：--to @剥前缀·自然语点名发信·错名�
     assert.equal(nat.action.toSeat, 'm-fsd');
     assert.equal(nat.action.title, '帮我看下这个件');
   }
-  // 错名=教学拒含名册（正形席位提示）
-  const bad = mapNaturalToAction('@m-xxx 不存在的席');
+  // §1458 b 随改：CLI 零名录硬编码——形状合规席名照通（to_seat 直传·权威校验在服务端收信面）
+  const unknown = mapNaturalToAction('@m-xxx 不存在的席');
+  assert.equal(unknown.ok, true, '形状合规=照通（零本地名录拦）');
+  if (unknown.ok && unknown.action.action === 'send') assert.equal(unknown.action.toSeat, 'm-xxx');
+  // 形状违例=教学拒（指向服务端名录真源·零第二事实源）
+  const bad = mapNaturalToAction('@!! 非法形状');
   assert.equal(bad.ok, false);
-  if (!bad.ok) {
-    assert.match(bad.reason, /未知席位 @m-xxx/);
-    assert.match(bad.reason, /m-fsd/, '名册含正形席位');
-    assert.match(bad.reason, /名册候成员端点窗/, '轻教学面如实注');
-  }
+  if (!bad.ok) assert.match(bad.reason, /名录真源=GET \/v1\/council\/members/);
+  // --to 形状违例同拒
+  const badTo = parseMeetingArgs(['--title', 'x', '--to', '!!']);
+  assert.equal(badTo.ok, false);
+  if (!badTo.ok) assert.match(badTo.reason, /名录真源/);
   // 房间可见语义零动断言（journal 全员读=服务端现役·CLI 面零参数面）
   const plain = mapNaturalToAction('普通发言');
   assert.equal(plain.ok, true);

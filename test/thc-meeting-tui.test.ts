@@ -6,7 +6,7 @@
 // readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMessages, renderMembers, pollMessages, resolvePollMs } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs } from '../src/cli/thc-meeting-tui.js';
 
 test('TT-A1 renderMessages 消息流视图：空面读数+行格式+seen diff [新] 标注', () => {
   assert.match(renderMessages([]), /消息流空·0 条/);
@@ -24,14 +24,18 @@ test('TT-A1 renderMessages 消息流视图：空面读数+行格式+seen diff [�
   assert.match(diffed, /派工 \[新\]/);
 });
 
-test('TT-A2 renderMembers 成员状态视图：同流推导+排序+空面（零第二事实源）', () => {
+test('TT-A2 成员视图（§1458 b 件随改）：renderRoster 在册单维（名录驱动真源）+renderMembers 推导降级形', () => {
+  // 在册单维（members 端点真源·名录文件序尊重·role 有则括注）
+  const members = [{ seat: 'm-coo', role: 'COO' }, { seat: 'ceo' }, { seat: 'm-cos', role: 'COS' }];
+  assert.match(renderRoster(members), /在册 3 席：m-coo\(COO\) · ceo · m-cos\(COS\)/);
+  assert.match(renderRoster([]), /在册名录空/);
+  // 推导降级形（members 端点拉败兜底·§1412 形如实注）
   const rows = [
     { id: 'm-1', from_seat: 'm-coo', to_seat: 'ceo' },
     { id: 'm-2', from_seat: 'm-cos', to_seat: 'm-coo' },
     { id: 'm-3', from_seat: 'ceo', to_seat: 'm-cos' },
   ];
-  const r = renderMembers(rows);
-  assert.match(r, /在场席位（消息流推导·3）：ceo · m-coo · m-cos/, '去重+排序');
+  assert.match(renderMembers(rows), /在场席位（消息流推导降级·3）：ceo · m-coo · m-cos/, '去重+排序');
   assert.match(renderMembers([]), /成员面空/);
 });
 

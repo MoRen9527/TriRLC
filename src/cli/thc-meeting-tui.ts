@@ -23,7 +23,14 @@ export interface PollResult {
   rows?: MessageRow[];
 }
 
-/** 成员状态视图（纯函数·§1412 两视图之二·从消息流 from/to 席位集同流推导——非第二事实源·权威名册候成员端点窗）。 */
+/** 成员状态视图·在册单维（§1458 件 b·名录驱动=members 端点真源零第二事实源——两维在册/在线候 CPO 定稿随 patch 微调）。 */
+export function renderRoster(members: MessageRow[]): string {
+  if (!members.length) return '（在册名录空·authorized-seats.json 面候补录）';
+  const items = members.map((m) => `${String(m.seat)}${m.role ? `(${String(m.role)})` : ''}`);
+  return `在册 ${members.length} 席：${items.join(' · ')}`;
+}
+
+/** 成员状态视图·推导降级形（members 端点拉败时兜底·消息流 from/to 同流推导——§1412 形）。 */
 export function renderMembers(rows: MessageRow[]): string {
   const seats = new Set<string>();
   for (const r of rows) {
@@ -31,7 +38,7 @@ export function renderMembers(rows: MessageRow[]): string {
     if (r.to_seat) seats.add(String(r.to_seat));
   }
   if (!seats.size) return '（成员面空·消息流零推导）';
-  return `在场席位（消息流推导·${seats.size}）：${[...seats].sort().join(' · ')}`;
+  return `在场席位（消息流推导降级·${seats.size}）：${[...seats].sort().join(' · ')}`;
 }
 
 /** 轮询一次（GET /v1/council/messages·REST 现役直用）。 */
@@ -62,6 +69,27 @@ export function resolvePollMs(env: string | undefined = process.env.THC_MEETING_
   return Number.isFinite(n) && n >= 1000 ? n : 5000;
 }
 
+/** members 端点拉取（§1458 件 b·GET /v1/council/members 名录驱动——在册单维真源）。 */
+export async function pollMembers(deps: MeetingCliDeps): Promise<PollResult> {
+  const doFetch = deps.fetchFn ?? fetch;
+  const base = (deps.baseUrl ?? process.env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
+  const token = deps.token ?? process.env.THC_TOS_TOKEN ?? '';
+  try {
+    const resp = await doFetch(`${base}/v1/council/members`, {
+      method: 'GET',
+      headers: { 'content-type': 'application/json', 'x-tos-caller': deps.fromSeat ?? 'ceo', 'x-tos-caller-token': token },
+    });
+    const doc = (await resp.json()) as { ok?: boolean; members?: MessageRow[] };
+    const rows = Array.isArray(doc.members) ? doc.members : [];
+    return { exitCode: resp.ok ? 0 : 2, output: JSON.stringify(doc, null, 2), rows };
+  } catch (e) {
+    return {
+      exitCode: 3,
+      output: `members 拉取失败 (${e instanceof Error ? e.name : 'Error'})——成员视图降级推导形`,
+    };
+  }
+}
+
 /** TUI 主循环（交互壳·journal 尾段先吐→消息流轮询→readline 输入面；/quit/EOF 退出）。 */
 export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<MeetingCliResult> {
   const pollMs = resolvePollMs();
@@ -71,16 +99,22 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   const tail = await fetchJournalTail(deps);
   out(tail.text);
 
-  // ②消息流面：首绘+轮询（seen diff 新到标注）
+  // ②消息流面：首绘+轮询（seen diff 新到标注）·成员视图=在册名录优先（§1458 b 件·推导形降降级态）
   const seen = new Set<string>();
   let firstDraw = true;
   const draw = async (): Promise<void> => {
-    const r = await pollMessages(deps);
+    const [r, rm] = await Promise.all([
+      pollMessages(deps),
+      pollMembers(deps),
+    ]);
     if (r.exitCode === 0 && r.rows) {
       // §1426 键修：服务端行主键=msg_id（id=过渡兜底）——防自造键假读数
       const keyOf = (row: MessageRow): string => String(row.msg_id ?? row.id ?? '');
       if (firstDraw || r.rows.some((row) => keyOf(row) && !seen.has(keyOf(row)))) {
-        out(`── 消息流（poll ${pollMs}ms·/list 刷新·/quit 退出）──\n${renderMessages(r.rows, seen)}\n${renderMembers(r.rows)}`);
+        const memberView = rm.exitCode === 0 && rm.rows
+          ? renderRoster(rm.rows)
+          : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
+        out(`── 消息流（poll ${pollMs}ms·/list 刷新·/quit 退出）──\n${renderMessages(r.rows, seen)}\n${memberView}`);
       }
       for (const row of r.rows) { const k = keyOf(row); if (k) seen.add(k); }
       firstDraw = false;

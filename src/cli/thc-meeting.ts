@@ -81,17 +81,15 @@ export const MEETING_JOIN_TEACHING_HINT = '未知会型 {arg}·正形=thc --meet
 // §1426 件①并入令（CPO 核形·裁纳）：@席名可指定形 MVP 单 @——@前缀=点名承办（to_seat 指定）
 // ·消息仍房间可见（journal 全员读现役零动）·错名报错教名册（输出名册提示正形席位）。
 // 名册=静态教学表（轻提示面·权威名册候服务端成员端点窗·服务端 SEAT_RE=权威校验兜底）。
-export const MEETING_ROSTER = [
-  'ceo', 'm-bod', 'm-cos', 'm-coo', 'm-cpo', 'm-cto', 'm-cao', 'm-cho',
-  'm-cfo', 'm-cmo', 'm-cso', 'm-fsd', 'm-pm', 'm-rdt', 'm-sde', 'm-ste',
-] as const;
+// §1458 件 b 名录驱动随改：CLI 零名录硬编码（MEETING_ROSTER 静态表退役）——权威名录=服务端
+// GET /v1/council/members（authorized-seats.json 真源·server 侧零第二事实源）·CLI 只做形状轻校+教学指向。
+const SEAT_SHAPE_RE = /^[a-z0-9][a-z0-9._-]{1,60}$/;
 
-/** @席名解析（MVP 单 @·@ 剥前缀+错名教学拒含名册）。 */
+/** @席名解析（MVP 单 @·@ 剥前缀+形状轻校·权威名录在服务端）。 */
 export function resolveAtSeat(raw: string): { ok: true; seat: string } | { ok: false; reason: string } {
   const seat = raw.startsWith('@') ? raw.slice(1) : raw;
-  if ((MEETING_ROSTER as readonly string[]).includes(seat)) return { ok: true, seat };
-  const roster = [...MEETING_ROSTER].sort().join(' · ');
-  return { ok: false, reason: `未知席位 ${raw}·正形名册：${roster}（@席名=点名承办·权威校验在服务端 SEAT_RE·名册候成员端点窗）` };
+  if (SEAT_SHAPE_RE.test(seat)) return { ok: true, seat };
+  return { ok: false, reason: `席位形不合规 ${raw}·名录真源=GET /v1/council/members（authorized-seats.json·server 侧零第二事实源）` };
 }
 
 export const MEETING_USAGE = [
@@ -301,7 +299,26 @@ async function callTos(deps: MeetingCliDeps, method: string, path: string, body?
 /** journal 尾段缺省边界（§1405 令②·tail 20 默认·语义边界候 CPO 定技术默认形）。 */
 export const MEETING_JOURNAL_TAIL_DEFAULT = 20;
 
-/** journal 尾段读形（GET /v1/council/log 现役端点直挂零后端码·tail 切片 CLI 侧）。 */
+/** journal 事件行摘要（§1458 件 a·非消息型一行摘要「[裁决] CV-xxx→席名」形——event 值域勘定=receive·ruling·advance:*·notify_leg·未知型 raw 如实注）。 */
+export function renderJournalEvent(row: MessageRow, msgCard?: MessageRow): string {
+  const event = String(row.event ?? '');
+  const msgId = String(row.msg_id ?? '?');
+  const ts = hhmm(row.ts);
+  let detail: MessageRow = {};
+  try { detail = JSON.parse(String(row.detail_json ?? '{}')) as MessageRow; } catch { /* detail 解析降级=raw 注 */ }
+  if (event === 'receive') {
+    // 消息型=卡片（messages 集合回查命中·无 subject 全文回查时降级摘要行）
+    if (msgCard) return renderMessages([msgCard]);
+    return `[收件] ${String(detail.from ?? '?')}→${String(detail.to ?? '?')}·${String(detail.kind ?? '')}·${ts}`;
+  }
+  if (event === 'ruling') return `[裁决] ${msgId}→${String(detail.decision ?? '?')}（${String(detail.by ?? '?')}）·${ts}`;
+  if (event.startsWith('advance:')) return `[流转] ${msgId}→${event.slice('advance:'.length)}·${ts}`;
+  if (event === 'notify_leg') return `[投递] ${msgId}·${String(detail.status ?? '?')}·${ts}`;
+  return `[事件·raw] ${event}·${msgId}·${String(row.detail_json ?? '').slice(0, 80)}·${ts}（未知型如实注）`;
+}
+
+/** journal 尾段读形（§1458 件 a 渲染层：消息型=renderMessages 卡片+非消息型=一行摘要混合形·方案 Z 两拍）。
+ *  切片向随勘正：listLog=DESC 序（最新在前）——尾段=数组**前** tail 条（原 slice(-tail) 在 DESC 下取最旧条=切片向真雷随修·假读数族）。 */
 export async function fetchJournalTail(
   deps: MeetingCliDeps,
   tail: number = MEETING_JOURNAL_TAIL_DEFAULT,
@@ -316,10 +333,19 @@ export async function fetchJournalTail(
   try {
     const doc = JSON.parse(r.output) as { log?: unknown[] };
     const log = Array.isArray(doc.log) ? doc.log : [];
-    const rows = log.slice(-tail);
-    const head = `── 最高会议 journal 尾段（最近 ${rows.length} 条·GET /v1/council/log·tail ${tail} 缺省边界）──`;
+    const rows = log.slice(0, tail) as MessageRow[];   // DESC 序（最新在前）取前 tail 条=尾段正形
+    // 方案 Z 二拍：messages 全量一拍拉（消息型行卡片化——subject 全文面·拉败=降级全摘要不阻）
+    const mr = await callTos(deps, 'GET', '/v1/council/messages');
+    const byId = new Map<string, MessageRow>();
+    if (mr.exitCode === 0 && Array.isArray(mr.doc?.messages)) {
+      for (const m of mr.doc!.messages as MessageRow[]) byId.set(String(m.msg_id ?? m.id ?? ''), m);
+    }
+    const head = `── 最高会议 journal 尾段（最近 ${rows.length} 条·卡片/摘要混合形·tail ${tail} 缺省边界）──`;
     if (rows.length === 0) return { text: `${head}\n（journal 空·0 条）`, failed: false };
-    return { text: `${head}\n${rows.map((e) => JSON.stringify(e)).join('\n')}`, failed: false };
+    const lines = rows.map((row) =>
+      String(row.event ?? '') === 'receive' ? renderJournalEvent(row, byId.get(String(row.msg_id ?? ''))) : renderJournalEvent(row),
+    );
+    return { text: `${head}\n${lines.join('\n')}`, failed: false };
   } catch {
     return { text: `── journal 尾段解析降级（原始读数）──\n${r.output}`, failed: false };
   }
