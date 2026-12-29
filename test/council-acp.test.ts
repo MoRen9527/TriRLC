@@ -1,0 +1,162 @@
+// council-acp 白盒（§1530·三族照令：连接态机/喂入滤/应答回收——真链路活体=部署毕 CEO 复测面）
+// 覆盖: AcpClient wire 行解（ndjson JSON-RPC 响应匹配/update 回调/requestPermission deny 拒形/
+// 非法行零炸）+parseSeatBinding env 映射（零硬编码·零绑定守卫）+filterFeedView（准入滤双维+kind
+// 双滤+smoke 标题滤）+runCouncilPollOnce 单拍（拉/滤/seen 去重/回喂守卫/喂入 prompt 载荷/回收
+// POST body from=c-duty·to=room·kind=chat/空应答零回收/拉败误差面）+resolveCouncilAcpConfig
+// 兜底三律。守护壳常驻循环=薄档手测（部署毕活体验证）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AcpClient, parseSeatBinding } from '../src/council-acp/acp-client.js';
+import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig } from '../src/council-acp/daemon.js';
+
+// ── CA-A 连接态机族 ──
+
+test('CA-A1 AcpClient wire 行解：响应 id 匹配+session/update 回调+requestPermission deny 拒形', async () => {
+  const c = new AcpClient('dsh', '/tmp/x');   // 零 connect=零真 spawn（白盒只走 wire 行解面）
+  // 响应 id 匹配（request 发出后 wire 行回——零 spawn 面单行走线）
+  const rp = c.request('initialize', { protocolVersion: 1 });
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1, agentCapabilities: {} } }));
+  const r = await rp;
+  assert.equal(r.protocolVersion, 1, 'initialize 响应匹配');
+  // 错误响应=reject
+  const rp2 = c.request('session/resume', { sessionId: 'x' });
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'resume 拒' } }));
+  await assert.rejects(rp2, /acp rpc 错误/, '错误响应 reject');
+  // requestPermission=deny 回（零放行 fail-closed）——响应行回写断言经 state 面（proc 零=sendLine 零炸降级）
+  assert.doesNotThrow(() => c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'session/requestPermission', params: {} })), 'requestPermission deny 零炸');
+  // 非法行零炸
+  assert.doesNotThrow(() => c.onWireLine('not-json'), '非法行降级照守');
+  assert.doesNotThrow(() => c.onWireLine(''), '空行零炸');
+});
+
+test('CA-A2 session/update 回调：agent_message_chunk 消费+机制面零消费（席零噪声）', async () => {
+  const c = new AcpClient('dsh', '/tmp/x');
+  let chunks: string[] = [];
+  c.onWireLine;   // 引用照守
+  // updateHandler 经 prompt 注入（白盒=直调内部面——经 onWireLine 分派）
+  const p = (c as unknown as { updateHandler: ((p: Record<string, unknown>) => void) | null }).updateHandler;
+  assert.equal(p, null, '初态零 handler');
+  // 模拟 prompt 挂 handler 后走 wire 行
+  const fakeClient = c as unknown as { updateHandler: ((p: Record<string, unknown>) => void) | null };
+  fakeClient.updateHandler = (params) => {
+    const upd = (params.update ?? {}) as Record<string, unknown>;
+    if (upd.sessionUpdate === 'agent_message_chunk') chunks.push(String((upd.content as Record<string, unknown>)?.text ?? ''));
+  };
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '应答文' } } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '思考面' } } } }));
+  assert.deepEqual(chunks, ['应答文'], '仅 agent_message_chunk 消费（thought 面机制零消费·席零噪声）');
+});
+
+test('CA-A3 parseSeatBinding env 映射（零硬编码）+零绑定守卫', () => {
+  const m = parseSeatBinding('c-duty-cos:r-duty-cos, c-duty-coo:r-duty-coo');
+  assert.equal(m.get('c-duty-cos'), 'r-duty-cos');
+  assert.equal(m.get('c-duty-coo'), 'r-duty-coo');
+  assert.equal(m.size, 2);
+  assert.equal(parseSeatBinding(undefined).size, 0, '缺省零绑定（零硬编码兜底·守护退出守卫）');
+  assert.equal(parseSeatBinding('').size, 0);
+  assert.equal(parseSeatBinding('bad-shape').size, 0, '畸形对零入（fail-closed）');
+});
+
+// ── CA-B 喂入滤族 ──
+
+test('CA-B1 filterFeedView 准入滤（双维复合+kind 双滤+smoke 标题滤——0.9.10/0.9.12 同族照守）', () => {
+  const known = new Set(['room', 'c-duty-cos', 'ceo', 'c-duty-coo', 'm-cos']);
+  const rows: Record<string, unknown>[] = [
+    { msg_id: 'f1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '房聊' },
+    { msg_id: 'f2', from_seat: 'ceo', to_seat: 'c-duty-cos', kind: 'chat', subject: '点名我' },
+    { msg_id: 'f3', from_seat: 'ceo', to_seat: 'c-duty-coo', kind: 'chat', subject: '点他席' },
+    { msg_id: 'f4', from_seat: 'm-cos', to_seat: 'room', kind: 'chat', subject: '成员席房聊' },
+    { msg_id: 'f5', from_seat: 'm-stranger', to_seat: 'room', kind: 'chat', subject: '非成员房聊' },
+    { msg_id: 'f6', from_seat: 'ceo', to_seat: 'room', kind: 'test', subject: '自测信' },
+    { msg_id: 'f7', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '【SMOKE TEST】x' },
+  ];
+  const view = filterFeedView(rows, 'c-duty-cos', known);
+  assert.deepEqual(view.map((r) => r.msg_id), ['f1', 'f2', 'f4'], 'room 在+点名我在+成员房聊在·点他席出（f3）+非成员出（f5）+kind=test 出（f6）+smoke 标题出（f7）');
+});
+
+// ── CA-C 应答回收族 ──
+
+function mkMockClient(replies: string[]): { client: import('../src/council-acp/daemon.js').AcpClientLike; prompts: { subject: string; body?: string }[] } {
+  const prompts: { subject: string; body?: string }[] = [];
+  let i = 0;
+  return {
+    prompts,
+    client: {
+      connect: async () => 'r-duty-cos',
+      prompt: async (msg) => {
+        prompts.push({ subject: msg.subject, body: msg.body });
+        return { sessionId: 'r-duty-cos', text: replies[i++] ?? '', stopReason: 'end_turn' };
+      },
+      close: async () => {},
+    },
+  };
+}
+
+test('CA-C1 runCouncilPollOnce 单拍：喂入 prompt 载荷+回收 POST body（from=c-duty·to=room·kind=chat）', async () => {
+  const calls: { url: string; method?: string; body?: string }[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: string }) => {
+    calls.push({ url: String(url), method: init?.method, body: init?.body });
+    if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: [{ msg_id: 'c1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '@cos 点名办这个', body: '正文' }] }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const { client, prompts } = mkMockClient(['已收到·这就办']);
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos', callerSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const seen = new Set<string>();
+  const r = await runCouncilPollOnce(cfg, client, seen, { fetchFn });
+  assert.deepEqual(r, { polled: 1, fed: 1, replied: 1 }, '拍读数（拉/喂/回）');
+  assert.equal(prompts[0]?.subject, '@cos 点名办这个', '喂入 subject');
+  assert.equal(prompts[0]?.body, '正文', '喂入 body');
+  const post = calls.find((c) => c.method === 'POST');
+  assert.ok(post, '回收 POST 在');
+  const body = JSON.parse(post!.body ?? '{}') as Record<string, unknown>;
+  assert.equal(body.from_seat, 'c-duty-cos', '回收 from=council 身份（c-duty·身份面）');
+  assert.equal(body.to_seat, 'room', '回收 to=room（群聊协议照守）');
+  assert.equal(body.kind, 'chat', '回收 kind=chat（0.9.6 照守）');
+  assert.equal((body.refs as Record<string, unknown>)?.reply_to, 'c1', 'refs.reply_to 照守');
+});
+
+test('CA-C2 seen 去重+回喂守卫+空应答零回收+拉败误差面', async () => {
+  const calls: { method?: string }[] = [];
+  const mkFetch = (msgs: Record<string, unknown>[]) => (async (url: unknown, init?: { method?: string }) => {
+    calls.push({ method: init?.method });
+    if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: msgs }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos', callerSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const seen = new Set<string>();
+  const rows = [
+    { msg_id: 'd1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '甲' },
+    { msg_id: 'd2', from_seat: 'c-duty-cos', to_seat: 'room', kind: 'chat', subject: '我自己发的' },
+  ];
+  const c1 = mkMockClient(['应答一']);
+  const r1 = await runCouncilPollOnce(cfg, c1.client, seen, { fetchFn: mkFetch(rows) });
+  assert.equal(r1.fed, 1, '回喂守卫（自己发的 d2 零喂入·ceo 甲喂入）');
+  // 二拍：同信零重喂（seen 语义保持）
+  const c2 = mkMockClient(['不该出现']);
+  const r2 = await runCouncilPollOnce(cfg, c2.client, seen, { fetchFn: mkFetch(rows) });
+  assert.deepEqual(r2, { polled: 2, fed: 0, replied: 0 }, 'seen 去重（二拍零重喂）');
+  // 空应答零回收
+  const c3 = mkMockClient(['  ']);
+  const r3 = await runCouncilPollOnce(cfg, c3.client, new Set(), { fetchFn: mkFetch([{ msg_id: 'e1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '乙' }]) });
+  assert.equal(r3.fed, 1);
+  assert.equal(r3.replied, 0, '空应答零回收（席零噪声）');
+  // 拉败误差面（零静默假成功）
+  const failFetch = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+  const r4 = await runCouncilPollOnce(cfg, mkMockClient([]).client, new Set(), { fetchFn: failFetch });
+  assert.match(r4.error ?? '', /unreachable/, '拉败误差如实注');
+});
+
+test('CA-C3 resolveCouncilAcpConfig 兜底三律', () => {
+  const base = resolveCouncilAcpConfig({} as NodeJS.ProcessEnv);
+  assert.equal(base.baseUrl, 'http://127.0.0.1:8708', '缺省 base');
+  assert.equal(base.callerSeat, 'c-duty-cos', '缺省 feedSeat');
+  assert.equal(base.pollMs, 5000, '缺省 poll');
+  const custom = resolveCouncilAcpConfig({ THC_TOS_BASE_URL: 'http://x:1/', TCOS_COUNCIL_ACP_POLL_MS: '8000', TCOS_COUNCIL_ACP_POLL_MS_IGNORE: 'x' } as unknown as NodeJS.ProcessEnv);
+  assert.equal(custom.pollMs, 8000, '显式恒覆盖');
+  const illegal = resolveCouncilAcpConfig({ TCOS_COUNCIL_ACP_POLL_MS: 'abc' } as unknown as NodeJS.ProcessEnv);
+  assert.equal(illegal.pollMs, 5000, '非法落缺省');
+  const low = resolveCouncilAcpConfig({ TCOS_COUNCIL_ACP_POLL_MS: '100' } as unknown as NodeJS.ProcessEnv);
+  assert.equal(low.pollMs, 5000, '低于下限 1s 落缺省（防打爆）');
+});

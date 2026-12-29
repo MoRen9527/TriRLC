@@ -1,0 +1,189 @@
+// ── council-acp 守护壳（§1530·双席两连接+council 轮询+应答回收）──
+// 形=独立守护件（CTO 两面认裁·TriRLC src/council-acp/·构建产物落河源装设=SDE 排程面）——
+// 零触 TCOS server 现役链·独立进程持席 fd（断管孤转态=server 内嵌形复发风险位·独立进程隔离正解）。
+// 链路：council messages 轮询（to∈{room,自己} ∧ from∈名录·filterGroupView 同族+kind 双滤——
+// 0.9.10/0.9.12 件面同族）→seen 去重→acp prompt 喂入河源席（COUNCIL_SEAT_BINDING 映射·身份/
+// 实体两层分立：council 应答 from=c-duty-cos 身份·执行实体=r-duty-cos 河源 DS 值班席）→
+// agent_message_chunk 拼接→POST /v1/council/messages 回收（from=c-duty-xxx·to='room'·
+// kind='chat'——0.9.6 群聊协议照守）。
+// 守护生命周期：断线重连+指数退避（兜底三律 env 配置化·零码内硬编码）。
+// 测试面：runCouncilPollOnce 单拍纯函数族（轮询/滤/喂/回收四段注入缝）——白盒三族照 §1530。
+import { AcpClient, parseSeatBinding, type FeedMessage } from './acp-client.js';
+
+/** 守护配置（env 形·零硬编码照守——缺省保守小值·显式恒覆盖·非法落缺省）。 */
+export interface CouncilAcpConfig {
+  /** council API base（缺省 http://127.0.0.1:8708——河源视角=TOS 调度位·SDE 部署面注入）。 */
+  baseUrl: string;
+  /** council 双头 token（CFO/部署面注入·值面零进包零进 log——D-46 照守）。 */
+  token: string;
+  /** 调用席身份（轮询 x-tos-caller 头·缺省 c-duty-cos）。 */
+  callerSeat: string;
+  /** 本守护喂入的 council 身份（from=回收 POST 面·缺省 c-duty-cos）。 */
+  feedSeat: string;
+  /** council 身份→河源 dsh 会话段映射（COUNCIL_SEAT_BINDING 拆形）。 */
+  seatBinding: Map<string, string>;
+  /** dsh 可执行路径（spawn 对端·缺省 'dsh'——河源装设位 SDE 注入）。 */
+  dshBin: string;
+  /** dsh 会话工作区（session resume cwd 面·缺省段自持零传=空）。 */
+  dshCwd: string;
+  /** council 轮询间隔 ms（缺省 5000·下限 1s 防打爆——兜底三律）。 */
+  pollMs: number;
+  /** 重连退避基值 ms（缺省 2000·指数倍增封顶 60s）。 */
+  retryMs: number;
+}
+
+/** env 解析（兜底三律形）。 */
+export function resolveCouncilAcpConfig(env: NodeJS.ProcessEnv = process.env): CouncilAcpConfig {
+  const pollRaw = Number(env.TCOS_COUNCIL_ACP_POLL_MS ?? 5000);
+  const retryRaw = Number(env.TCOS_COUNCIL_ACP_RETRY_MS ?? 2000);
+  return {
+    baseUrl: env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708',
+    token: env.THC_TOS_TOKEN ?? '',
+    callerSeat: env.TCOS_COUNCIL_ACP_CALLER ?? 'c-duty-cos',
+    feedSeat: env.TCOS_COUNCIL_ACP_FEED_SEAT ?? 'c-duty-cos',
+    seatBinding: parseSeatBinding(env.COUNCIL_SEAT_BINDING),
+    dshBin: env.TCOS_COUNCIL_ACP_DSH_BIN ?? 'dsh',
+    dshCwd: env.TCOS_COUNCIL_ACP_DSH_CWD ?? '',
+    pollMs: Number.isFinite(pollRaw) && pollRaw >= 1000 ? pollRaw : 5000,
+    retryMs: Number.isFinite(retryRaw) && retryRaw >= 500 ? retryRaw : 2000,
+  };
+}
+
+export interface CouncilAcpDeps {
+  fetchFn?: typeof fetch;
+  /** ACP client 工厂注入缝（白盒连接态机案·缺省真 AcpClient）。 */
+  clientFactory?: (cfg: CouncilAcpConfig, dshSession: string) => AcpClientLike;
+  log?: (s: string) => void;
+}
+
+/** ACP client 最小面（白盒桩形——真形=AcpClient）。 */
+export interface AcpClientLike {
+  connect(sessionName: string): Promise<string>;
+  prompt(msg: FeedMessage, onChunk?: (delta: string) => void): Promise<{ sessionId: string; text: string; stopReason: string }>;
+  close(): Promise<void>;
+}
+
+/** council headers（双头鉴权照守·0.9.6 形）。 */
+function councilHeaders(cfg: CouncilAcpConfig): Record<string, string> {
+  return { 'content-type': 'application/json', 'x-tos-caller': cfg.callerSeat, 'x-tos-caller-token': cfg.token };
+}
+
+/** 群聊滤面（0.9.10 filterGroupView 同族+kind 双滤——本席=caller 收信+room·from∈名录形）。 */
+export function filterFeedView(rows: Record<string, unknown>[], caller: string, knownSeats: ReadonlySet<string>): Record<string, unknown>[] {
+  return rows.filter((r) => {
+    const to = String(r.to_seat ?? '');
+    const from = String(r.from_seat ?? '');
+    const kind = String(r.kind ?? '');
+    if (kind === 'smoke' || kind === 'test') return false;   // kind 双滤（0.9.12 同族）
+    const subj = String(r.subject ?? '');
+    if (subj.includes('SMOKE TEST')) return false;           // smoke 标题滤（0.9.5 线同族）
+    return (to === 'room' || to === caller) && knownSeats.has(from);
+  });
+}
+
+/** 单拍轮询（拉新→滤→seen 去重→喂入席→应答回收——纯注入缝白盒主案）。 */
+export async function runCouncilPollOnce(
+  cfg: CouncilAcpConfig,
+  client: AcpClientLike,
+  seen: Set<string>,
+  deps: CouncilAcpDeps = {},
+): Promise<{ polled: number; fed: number; replied: number; error?: string }> {
+  const doFetch = deps.fetchFn ?? fetch;
+  const base = cfg.baseUrl.replace(/\/$/, '');
+  let rows: Record<string, unknown>[] = [];
+  try {
+    const resp = await doFetch(`${base}/v1/council/messages`, { method: 'GET', headers: councilHeaders(cfg) });
+    const doc = (await resp.json()) as { ok?: boolean; messages?: Record<string, unknown>[] };
+    rows = Array.isArray(doc.messages) ? doc.messages : [];
+    if (!resp.ok) return { polled: 0, fed: 0, replied: 0, error: `council 拉取拒（${resp.status}）` };
+  } catch (e) {
+    return { polled: 0, fed: 0, replied: 0, error: `council unreachable (${e instanceof Error ? e.name : 'Error'})` };
+  }
+  // 名录=knownSeats 简形（room+council 缺省名录正形 ceo+绑定席——0.9.6 缺省名录三席同形·
+  // 名录真源=council-members.json·守护面=缺省正形+绑定 keys·名录端点注入窗候 CPO）
+  const knownSeats = new Set<string>(['room', 'ceo', cfg.callerSeat, ...cfg.seatBinding.keys()]);
+  const view = filterFeedView(rows, cfg.feedSeat, knownSeats);
+  const fresh = view.filter((r) => {
+    const id = String(r.msg_id ?? r.id ?? '');
+    return id && !seen.has(id);
+  });
+  let fed = 0;
+  let replied = 0;
+  for (const r of fresh) {
+    const id = String(r.msg_id ?? r.id ?? '');
+    seen.add(id);
+    if (String(r.from_seat ?? '') === cfg.feedSeat) continue;   // 自己发的零回喂（回环守卫）
+    const msg: FeedMessage = {
+      msgId: id,
+      from: String(r.from_seat ?? '?'),
+      to: String(r.to_seat ?? '?'),
+      subject: String(r.subject ?? ''),
+      body: r.body === undefined || r.body === null ? undefined : String(r.body),
+    };
+    fed++;
+    try {
+      const reply = await client.prompt(msg);
+      if (reply.text.trim()) {
+        const resp = await doFetch(`${base}/v1/council/messages`, {
+          method: 'POST',
+          headers: councilHeaders(cfg),
+          body: JSON.stringify({
+            from_seat: cfg.feedSeat,
+            to_seat: 'room',
+            kind: 'chat',
+            subject: `re: ${msg.subject}`.slice(0, 120),
+            body: reply.text,
+            refs: { reply_to: msg.msgId, via: 'council-acp' },
+          }),
+        });
+        if (resp.ok) replied++;
+        else deps.log?.(`回收拒（${resp.status}）——msg ${id} 应答 ${reply.text.length} 字未进房（下拍零重试·seen 已记）`);
+      }   // 空应答零回收（席零噪声照守）
+    } catch (e) {
+      deps.log?.(`喂入/应答失败（msg ${id}）: ${e instanceof Error ? e.message : 'Error'}——下拍零重试（seen 已记·守护继续）`);
+    }
+  }
+  return { polled: rows.length, fed, replied };
+}
+
+/** 守护主循环（双席两连接=按 feedSeat 单连接形×两实例部署——进程内单席·systemd 双 unit=SDE 面）。 */
+export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: CouncilAcpDeps = {}): Promise<void> {
+  const log = deps.log ?? ((s: string): void => { console.log(s); });
+  const dshSession = cfg.seatBinding.get(cfg.feedSeat) ?? '';
+  if (!dshSession) {
+    log(`〔council-acp〕COUNCIL_SEAT_BINDING 零绑定（feedSeat=${cfg.feedSeat}）——守护退出（零硬编码兜底·env 注入候查）`);
+    return;
+  }
+  const seen = new Set<string>();
+  let retry = 0;
+  let client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, cfg.dshCwd);
+  // 连接态机（连/断/重连·指数退避封顶 60s）
+  const ensureConnected = async (): Promise<boolean> => {
+    while (true) {
+      try {
+        await client.connect(dshSession);
+        log(`〔council-acp〕连接成（${cfg.feedSeat}→${dshSession}·session=${(client as AcpClient).sessionId ?? dshSession}）`);
+        retry = 0;
+        return true;
+      } catch (e) {
+        const wait = Math.min(cfg.retryMs * 2 ** retry, 60_000);
+        log(`〔council-acp〕连接败（${e instanceof Error ? e.message : 'Error'}）——${wait}ms 后重连（第 ${retry + 1} 拍）`);
+        retry++;
+        await new Promise((r) => setTimeout(r, wait));
+        client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, cfg.dshCwd);   // 重连=新进程（旧 proc 已 closed）
+      }
+    }
+  };
+  await ensureConnected();
+  const tick = async (): Promise<void> => {
+    const r = await runCouncilPollOnce(cfg, client, seen, deps);
+    if (r.error) log(`〔council-acp〕拍错（${r.error}）`);
+    else if (r.fed || r.replied) log(`〔council-acp〕拍读数：拉 ${r.polled}·喂 ${r.fed}·回 ${r.replied}`);
+  };
+  const timer = setInterval(() => { void tick(); }, cfg.pollMs);
+  timer.unref?.();
+  await tick();
+  log(`〔council-acp〕守护就绪（poll ${cfg.pollMs}ms·feedSeat=${cfg.feedSeat}→${dshSession}）`);
+  // 常驻（守护形·进程退出=SDE systemd 面管）
+  await new Promise<void>(() => { /* 常驻 */ });
+}
