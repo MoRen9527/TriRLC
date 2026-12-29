@@ -14,7 +14,7 @@ export interface MeetingSendArgs {
   title: string;
   objective?: string;
   type: string;              // kind 语义类别（--type 承载·§1405 补令③ --tophigh 词面收编入会族后 kind 标注全走 --type）
-  toSeat: string;            // --to（缺省 m-cos·成员最小集 COS+COO）
+  toSeat: string;            // --to 显式点名旗（缺省=进房广播 room·§1489 缺省 m-cos 摘除——room 信 kind=chat 正交）
   body?: string;             // --body（缺省=title+objective 拼形）
   /** 词面收编后 parse 恒不产（refs.tophigh 附带面退役·服务端 refs 原样存零消费零涟漪）——结构保留防消费面涟漪。 */
   tophigh?: boolean;
