@@ -208,14 +208,16 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
 /** 消息行视图键形（服务端 CouncilMessageRow 主键=msg_id——§1426 键修·id=过渡兜底）。 */
 export type MessageRow = Record<string, unknown>;
 
-/** 消息流视图基元（§1414 视图一·自 tui 移居防环·[新]=seen diff·到达≠已读）。 */
+/** 消息流视图基元（§1476 重铸=● 状态行流形 CC token——pending 黄/推进态绿·[新]=seen diff·到达≠已读）。 */
 export function renderMessages(rows: MessageRow[], seen?: Set<string>): string {
   if (!rows.length) return '（消息流空·0 条）';
   return rows
     .map((r) => {
       const id = String(r.msg_id ?? r.id ?? '?');
+      const state = String(r.state ?? 'pending');
+      const dot = state === 'pending' ? `${C_YELLOW}●${C_RESET}` : `${C_GREEN}●${C_RESET}`;
       const fresh = seen && !seen.has(id) ? ' [新]' : '';
-      return `${String(r.state ?? 'pending')} ${String(r.kind ?? '')} ${id}·${String(r.from_seat ?? '?')}→${String(r.to_seat ?? '?')}·${String(r.subject ?? '')}${fresh}`;
+      return `${dot} ${String(r.kind ?? '')} ${id}·${String(r.from_seat ?? '?')}→${String(r.to_seat ?? '?')}·${String(r.subject ?? '')} ${C_GRAY}${state}${C_RESET}${fresh}`;
     })
     .join('\n');
 }
@@ -299,26 +301,37 @@ async function callTos(deps: MeetingCliDeps, method: string, path: string, body?
 /** journal 尾段缺省边界（§1405 令②·tail 20 默认·语义边界候 CPO 定技术默认形）。 */
 export const MEETING_JOURNAL_TAIL_DEFAULT = 20;
 
-/** journal 事件行摘要（§1458 件 a·非消息型一行摘要「[裁决] CV-xxx→席名」形——event 值域勘定=receive·ruling·advance:*·notify_leg·未知型 raw 如实注）。 */
-export function renderJournalEvent(row: MessageRow, msgCard?: MessageRow): string {
+// ── CC-compatible ANSI token（§1476 渲染 UX 重做·风格基准=r-ink-tui theme token 对表映射——零依赖 ANSI 直出）──
+const C_YELLOW = '\x1b[33m';   // ● pending/运行态（CC toolUse token）
+const C_GREEN = '\x1b[32m';    // ● done/推进态（CC toolUseDone）
+const C_RED = '\x1b[31m';      // ● error（CC toolUseError）
+const C_DIM = '\x1b[2m';       // 往期/候命 dim（CC dimText）
+const C_GRAY = '\x1b[90m';     // 次要文本（CC secondaryText）
+const C_RESET = '\x1b[0m';
+
+/** journal 事件行（§1476 渲染 UX 重做·● 行流形——机制事件滤除返回 null：notify_leg 整型+failed 态+render_only 零出用户面·smoke kind 零出）。 */
+export function renderJournalEvent(row: MessageRow, msgCard?: MessageRow): string | null {
   const event = String(row.event ?? '');
   const msgId = String(row.msg_id ?? '?');
   const ts = hhmm(row.ts);
   let detail: MessageRow = {};
   try { detail = JSON.parse(String(row.detail_json ?? '{}')) as MessageRow; } catch { /* detail 解析降级=raw 注 */ }
+  // ②机制事件滤除（§1476 细则②·notify_leg=投递机制面/failed=机制失败态/render_only=零出用户面）
+  if (event === 'notify_leg' || event === 'render_only') return null;
+  if (String(detail.status ?? '') === 'failed') return null;
   if (event === 'receive') {
-    // 消息型=卡片（messages 集合回查命中·无 subject 全文回查时降级摘要行）
+    // smoke 滤（§1475 件 c·探针信零出用户面）
+    if (String(detail.kind ?? '') === 'smoke') return null;
     if (msgCard) return renderMessages([msgCard]);
-    return `[收件] ${String(detail.from ?? '?')}→${String(detail.to ?? '?')}·${String(detail.kind ?? '')}·${ts}`;
+    return `● ${C_GRAY}${String(detail.from ?? '?')}→${String(detail.to ?? '?')}·${String(detail.kind ?? '')}·${ts}${C_RESET}`;
   }
-  if (event === 'ruling') return `[裁决] ${msgId}→${String(detail.decision ?? '?')}（${String(detail.by ?? '?')}）·${ts}`;
-  if (event.startsWith('advance:')) return `[流转] ${msgId}→${event.slice('advance:'.length)}·${ts}`;
-  if (event === 'notify_leg') return `[投递] ${msgId}·${String(detail.status ?? '?')}·${ts}`;
-  return `[事件·raw] ${event}·${msgId}·${String(row.detail_json ?? '').slice(0, 80)}·${ts}（未知型如实注）`;
+  if (event === 'ruling') return `● ${C_GREEN}已裁 ${msgId}→${String(detail.decision ?? '?')}·${ts}${C_RESET}`;
+  if (event.startsWith('advance:')) return `● ${C_GREEN}${msgId} 流转→${event.slice('advance:'.length)}·${ts}${C_RESET}`;
+  return `· ${C_DIM}${event} ${msgId}·${ts}（未知型如实注）${C_RESET}`;
 }
 
-/** journal 尾段读形（§1458 件 a 渲染层：消息型=renderMessages 卡片+非消息型=一行摘要混合形·方案 Z 两拍）。
- *  切片向随勘正：listLog=DESC 序（最新在前）——尾段=数组**前** tail 条（原 slice(-tail) 在 DESC 下取最旧条=切片向真雷随修·假读数族）。 */
+/** journal 尾段读形（§1476 渲染 UX 重做：● 行流+①msg_id 合并一行+②机制滤除+③时间分层 24h 界·方案 Z 两拍照守）。
+ *  切片向（§1458 勘正形照守）：listLog=DESC 序（最新在前）取前 tail 条。 */
 export async function fetchJournalTail(
   deps: MeetingCliDeps,
   tail: number = MEETING_JOURNAL_TAIL_DEFAULT,
@@ -334,18 +347,33 @@ export async function fetchJournalTail(
     const doc = JSON.parse(r.output) as { log?: unknown[] };
     const log = Array.isArray(doc.log) ? doc.log : [];
     const rows = log.slice(0, tail) as MessageRow[];   // DESC 序（最新在前）取前 tail 条=尾段正形
-    // 方案 Z 二拍：messages 全量一拍拉（消息型行卡片化——subject 全文面·拉败=降级全摘要不阻）
+    // 方案 Z 二拍：messages 全量一拍拉（消息型行卡片化·拉败=降级摘要不阻）
     const mr = await callTos(deps, 'GET', '/v1/council/messages');
     const byId = new Map<string, MessageRow>();
     if (mr.exitCode === 0 && Array.isArray(mr.doc?.messages)) {
       for (const m of mr.doc!.messages as MessageRow[]) byId.set(String(m.msg_id ?? m.id ?? ''), m);
     }
-    const head = `── 最高会议 journal 尾段（最近 ${rows.length} 条·卡片/摘要混合形·tail ${tail} 缺省边界）──`;
+    // ①msg_id 合并（同信多事件=单行·DESC 序首现=最新事件行）+②滤除+③时间分层（24h 界）
+    const seenIds = new Set<string>();
+    const active: string[] = [];
+    const past: string[] = [];
+    const nowMs = Date.now();
+    for (const row of rows) {
+      const mid = String(row.msg_id ?? '');
+      if (mid && seenIds.has(mid)) continue;   // 同信已显（最新行）——合并
+      const line = renderJournalEvent(row, String(row.event ?? '') === 'receive' ? byId.get(mid) : undefined);
+      if (line === null) continue;             // 机制/smoke 滤除（不占合并位——同信后续事件行仍可显）
+      if (mid) seenIds.add(mid);
+      const t = Date.parse(String(row.ts ?? ''));
+      (Number.isFinite(t) && nowMs - t >= 24 * 3600 * 1000 ? past : active).push(line);
+    }
+    const head = `${C_GRAY}── 最高会议 journal（最近 ${rows.length} 事件·● 活跃/往期分层·tail ${tail} 缺省边界）──${C_RESET}`;
     if (rows.length === 0) return { text: `${head}\n（journal 空·0 条）`, failed: false };
-    const lines = rows.map((row) =>
-      String(row.event ?? '') === 'receive' ? renderJournalEvent(row, byId.get(String(row.msg_id ?? ''))) : renderJournalEvent(row),
-    );
-    return { text: `${head}\n${lines.join('\n')}`, failed: false };
+    const parts: string[] = [head];
+    if (active.length) parts.push(active.join('\n'));
+    if (past.length) parts.push(`${C_DIM}── 往期 ──${C_RESET}\n${past.join('\n')}`);
+    if (!active.length && !past.length) parts.push('（用户面零事件——机制面滤除后）');
+    return { text: parts.join('\n'), failed: false };
   } catch {
     return { text: `── journal 尾段解析降级（原始读数）──\n${r.output}`, failed: false };
   }

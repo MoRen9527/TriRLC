@@ -267,18 +267,21 @@ test('MT-J5 join 入会=journal 尾段渲染形（§1458 卡片/摘要混合·DE
   }) as unknown as typeof fetch;
   const r = await runMeetingAction({ action: 'join' }, { fetchFn, token: 't' });
   assert.equal(r.exitCode, 0);
-  assert.match(r.output, /journal 尾段/);
-  assert.match(r.output, /卡片\/摘要混合形/);
-  assert.match(r.output, /最近 5 条/);
-  // 消息型=卡片（messages 回查命中·subject 全文面）
-  assert.match(r.output, /pending k CV-9·m-cos→m-cto·卡片化件/);
-  // 非消息型=一行摘要族
-  assert.match(r.output, /\[裁决\] CV-8→approve（ceo）·\d\d:\d\d/);
-  assert.match(r.output, /\[流转\] CV-8→executing·\d\d:\d\d/);
-  assert.match(r.output, /\[投递\] CV-9·sent·\d\d:\d\d/);
-  assert.match(r.output, /\[流转\] CV-7→closed·\d\d:\d\d/);
+  assert.match(r.output, /journal/);
+  assert.match(r.output, /活跃\/往期分层/);                      // §1476 ③时间分层
+  assert.match(r.output, /最近 5 事件/);
+  // 消息型=● 卡片（messages 回查命中·subject 全文面）
+  assert.match(r.output, /●\x1b\[0m k CV-9·m-cos→m-cto·卡片化件/, '● 行流卡片形');
+  // 非消息型=● 摘要族（推进态绿）
+  assert.match(r.output, /● .*已裁 CV-8→approve·\d\d:\d\d/);
+  assert.match(r.output, /● .*CV-7 流转→closed·\d\d:\d\d/);
+  // §1476 ②机制事件滤除：notify_leg 零出用户面
+  assert.doesNotMatch(r.output, /notify_leg|投递/);
+  // §1476 ①msg_id 合并：CV-8 两事件（ruling+advance:executing）合并单行（单 CV-8 行）
+  const cv8Lines = r.output.split('\n').filter((l) => l.includes('CV-8'));
+  assert.equal(cv8Lines.length, 1, '同信多事件合并一行（最新事件行）');
   // DESC 尾段正形：最新条（CV-9 卡片）在前·最旧（CV-7）在后
-  assert.ok(r.output.indexOf('卡片化件') < r.output.indexOf('CV-7→closed'), '最新在前（DESC 序尾段）');
+  assert.ok(r.output.indexOf('卡片化件') < r.output.indexOf('CV-7 流转→closed'), '最新在前（DESC 序尾段）');
   // 两拍方案 Z：先 log 后 messages
   assert.match(calls[0]!, /\/v1\/council\/log/);
   assert.match(calls[1]!, /\/v1\/council\/messages/);
@@ -300,8 +303,9 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→PO
     { journalPrelude: true },   // joinFlag 消费形（cli-thc 透传）
   );
   assert.equal(r.exitCode, 0);
-  assert.match(r.output, /journal 尾段/);
-  assert.match(r.output, /已发送→m-cos·流转·pending/, '§1426 回执视图化随改');
+  assert.match(r.output, /最高会议 journal/);
+  assert.match(r.output, /已发送→m-cos·流转·pending/, '§1426 回执视图化照守');
+  assert.match(r.output, /●\x1b\[0m k CV-1·m-cos→m-fsd·s/, '§1476 ● 形尾段卡片');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
   assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
   assert.match(calls[2]!, /^POST .*\/v1\/council\/messages$/);     // ③发信（继续交互）

@@ -15,13 +15,13 @@ test('TT-A1 renderMessages 消息流视图：空面读数+行格式+seen diff [�
     { id: 'm-2', state: 'ruling_done', kind: '流转', from_seat: 'ceo', to_seat: 'm-coo', subject: '派工' },
   ];
   const all = renderMessages(rows);
+  assert.match(all, /●\x1b\[0m 流转 m-2·ceo→m-coo·派工 .*ruling_done/, '● 行流形（CC token·pending 黄/推进绿·state 行尾 gray 段）');
   assert.match(all, /m-1·m-cos→ceo·急件/);
-  assert.match(all, /ruling_done 流转 m-2/);
   // seen diff：新到 [新]·已见零标注
   const seen = new Set(['m-1']);
   const diffed = renderMessages(rows, seen);
-  assert.match(diffed, /m-1·m-cos→ceo·急件\n/, '已见零 [新]（行尾无标注）');
-  assert.match(diffed, /派工 \[新\]/);
+  assert.ok(!diffed.split('\n')[0].includes('[新]'), '已见零 [新]（行尾无标注·state 段插中间宽守）');
+  assert.match(diffed, /派工 .*\[新\]/, 'state 段插中间宽匹配');
 });
 
 test('TT-A2 成员视图（§1458 b 件随改）：renderRoster 在册单维（名录驱动真源）+renderMembers 推导降级形', () => {

@@ -23,10 +23,13 @@ export interface PollResult {
   rows?: MessageRow[];
 }
 
-/** 成员状态视图·在册单维（§1458 件 b·名录驱动=members 端点真源零第二事实源——两维在册/在线候 CPO 定稿随 patch 微调）。 */
+/** 成员状态视图·在册单维（§1475 件 b 重做·council-members.json 名录真源零第二事实源——c-duty=灰色候命形 §1449 dim·ceo 正色；两维在册/在线候 CPO 定稿随 patch 微调）。 */
 export function renderRoster(members: MessageRow[]): string {
-  if (!members.length) return '（在册名录空·authorized-seats.json 面候补录）';
-  const items = members.map((m) => `${String(m.seat)}${m.role ? `(${String(m.role)})` : ''}`);
+  if (!members.length) return '（在册名录空·council-members.json 面候补录）';
+  const items = members.map((m) => {
+    const base = `${String(m.seat)}${m.role ? `(${String(m.role)})` : ''}`;
+    return m.status === 'standby' ? `\x1b[2m${base}·候命\x1b[0m` : base;
+  });
   return `在册 ${members.length} 席：${items.join(' · ')}`;
 }
 
