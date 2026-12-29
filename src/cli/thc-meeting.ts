@@ -227,6 +227,13 @@ export function isSmokeTitle(title: unknown): boolean {
   return typeof title === 'string' && title.includes('SMOKE TEST');
 }
 
+/** kind 滤扩（§1506 第四件·新立条款随卷注）：kind∈{smoke,test} 用户面零出——test=施工自测信
+ *  封面标注惯例·smoke=探针信（§1475 线并存零冲突）。 */
+export function isTestKind(kind: unknown): boolean {
+  const k = String(kind ?? '');
+  return k === 'smoke' || k === 'test';
+}
+
 /** 消息流视图基元（§1501 呈现层重铸=CC 聊天流惯例线性文本流——三层线性：发言人行/正文行/系统行
  *  混排·零卡片零盒子零表格（IA 对表卷 c73d7f44d 四栏对号）——● 状态行流形 §1476 色语义照守
  *  （pending 黄/推进态绿）·[新]=seen diff·到达≠已读·smoke 标题滤 0.9.5 照守。
@@ -236,7 +243,7 @@ export function isSmokeTitle(title: unknown): boolean {
  *  §1504 件三质感全链：发言人 per-seat 色分（seatColor 稳定映射零硬编码）/正文主色 white/
  *  dim 元数据全链/信间空行排版节奏（CC 对表）。 */
 export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: number = Date.now()): string {
-  const live = rows.filter((r) => !isSmokeTitle(r.subject));
+  const live = rows.filter((r) => !isSmokeTitle(r.subject) && !isTestKind(r.kind));   // §1506：kind∈{smoke,test} 滤随扩
   if (!live.length) return '（消息流空·0 条）';
   const renderOne = (r: MessageRow): string => {
     const id = String(r.msg_id ?? r.id ?? '?');
@@ -267,6 +274,18 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
   if (active.length) parts.push(active.join('\n\n'));
   if (past.length) parts.push(`${C_DIM}── 往期（昨日及更早·${past.length} 件）──${C_RESET}\n${past.join('\n\n')}`);
   return parts.join('\n\n');
+}
+
+/** 新到行增量渲染（§1508 第五件·append-only 拆形）：seen diff 新到行块（照 renderMessages 单信块形
+ *  +自然日界分段+质感全链）·旧行零触（历史段首绘后零重绘·门判据③）·空新到=零出（空串零打印）。
+ *  同信零二次显（seen 语义保持·门判据②）——seen.add 后下拍零出。 */
+export function renderNewRows(rows: MessageRow[], seen?: Set<string>, now: number = Date.now()): string {
+  const freshRows = rows.filter((r) => {
+    const id = String(r.msg_id ?? r.id ?? '');
+    return !id || !seen?.has(id);
+  });
+  if (!freshRows.length) return '';
+  return renderMessages(freshRows, new Set<string>(), now);   // 新到=全 [新] 标注
 }
 
 /** HH:MM 渲染（created_at ISO→本地时；无值/非法=本地 now/--:--）。 */
@@ -385,8 +404,8 @@ export function renderJournalEvent(row: MessageRow, msgCard?: MessageRow): strin
   if (event === 'notify_leg' || event === 'render_only') return null;
   if (String(detail.status ?? '') === 'failed') return null;
   if (event === 'receive') {
-    // smoke 滤（§1475 件 c·探针信零出用户面）
-    if (String(detail.kind ?? '') === 'smoke') return null;
+    // smoke 滤（§1475 件 c·探针信零出用户面·§1506 扩 kind∈{smoke,test}）
+    if (isTestKind(detail.kind)) return null;
     if (msgCard) return renderMessages([msgCard]);
     return `● ${C_GRAY}${String(detail.from ?? '?')}→${String(detail.to ?? '?')}·${String(detail.kind ?? '')}·${ts}${C_RESET}`;
   }

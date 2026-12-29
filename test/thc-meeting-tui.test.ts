@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
-import { seatColor, C_WHITE } from '../src/cli/thc-meeting.js';
+import { seatColor, C_WHITE, isTestKind, renderNewRows } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
   assert.match(renderMessages([]), /消息流空·0 条/);
@@ -112,19 +112,45 @@ test('TT-B2 推导降级形（members 拉败兜底）：room 摘除+降级标注
   assert.match(renderMembers([]), /成员面空/);
 });
 
-test('TT-E1 群聊语义视图滤面（§1504 件一·三并在/信件信出）', () => {
+test('TT-E1 房间准入双维复合滤（§1504 件一+§1506 第四件：to∈{room,caller} ∧ from∈名录）', () => {
   const rows = [
-    { id: 'r1', from_seat: 'm-cos', to_seat: 'room', subject: 'room 广播' },
-    { id: 'r2', from_seat: 'm-cto', to_seat: 'ceo', subject: '发给我的信' },
-    { id: 'r3', from_seat: 'ceo', to_seat: 'm-coo', subject: '我发的信' },
+    { id: 'r1', from_seat: 'c-duty-cos', to_seat: 'room', subject: '成员 room 广播' },
+    { id: 'r2', from_seat: 'c-duty-coo', to_seat: 'ceo', subject: '成员发给我的信' },
+    { id: 'r3', from_seat: 'ceo', to_seat: 'room', subject: '我发的 room 广播' },
     { id: 'r4', from_seat: 'm-cos', to_seat: 'm-cto', subject: '他席间信件信' },
+    { id: 'r5', from_seat: 'm-cos', to_seat: 'room', subject: '非成员 room 广播（m-cos 自测信形实锚）' },
+    { id: 'r6', from_seat: 'm-cto', to_seat: 'ceo', subject: '非成员发给我的信' },
+    { id: 'r7', from_seat: 'c-duty-coo', to_seat: 'c-duty-cos', subject: '成员间信件信（双非 room/caller）' },
   ];
   const view = filterGroupView(rows, 'ceo');
-  assert.deepEqual(view.map((r) => r.id), ['r1', 'r2', 'r3'], 'room 在+caller 收信在+caller 发信在·他席信件信出（群聊语义三并）');
-  // caller 非 ceo 形（fromSeat 注入照守）
-  const viewCos = filterGroupView(rows, 'm-cos');
-  assert.deepEqual(viewCos.map((r) => r.id), ['r1', 'r4'], 'caller=m-cos：room 在+我发的在·发给他席信件信仍出（caller 参数化零硬编码）');
+  assert.deepEqual(view.map((r) => r.id), ['r1', 'r2', 'r3'], '成员 room 在+成员发 caller 在+caller room 发在·非成员信结构性零入（r5/r6·白盒实锚案）+他席信件信零入（r4）+成员间信件信零入（r7）');
+  // caller 参数化（fromSeat 注入·自显名录——r7 在此形=成员发给我的信 to=caller 命中）
+  const viewCos = filterGroupView(rows, 'c-duty-cos');
+  assert.deepEqual(viewCos.map((r) => r.id), ['r1', 'r3', 'r7'], 'caller=c-duty-cos：成员 room 在+room 广播在+成员发我的信在·非成员信零入（caller 参数化）');
+  // 名录注入缝（零硬编码·council-members.json 运行时缓存真源）
+  const custom = filterGroupView(rows, 'ceo', new Set(['m-cos']));
+  assert.deepEqual(custom.map((r) => r.id), ['r5'], '自定义名录注入（m-cos 在册形准入·零硬编码）');
   assert.deepEqual(filterGroupView([], 'ceo'), [], '空面透传');
+});
+
+test('TT-E1b kind∈{smoke,test} 滤（§1506 第四件·新立条款随卷注）', () => {
+  // 纯函数面
+  assert.equal(isTestKind('smoke'), true);
+  assert.equal(isTestKind('test'), true);
+  assert.equal(isTestKind('chat'), false);
+  assert.equal(isTestKind('验锚'), false);
+  assert.equal(isTestKind(undefined), false);
+  // 流面集成（smoke 标题滤并存零冲突）
+  const ts = '2026-12-29T10:00:00+08:00';
+  const rows = [
+    { id: 'k1', state: 'pending', kind: 'test', from_seat: 'ceo', to_seat: 'room', subject: '施工自测信', created_at: ts },
+    { id: 'k2', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '正常信', created_at: ts },
+    { id: 'k3', state: 'pending', kind: 'smoke', from_seat: 'ceo', to_seat: 'room', subject: '探针信', created_at: ts },
+  ];
+  const all = renderMessages(rows);
+  assert.ok(!all.includes('施工自测信'), 'kind=test 信零出（施工自测信封面标注惯例滤）');
+  assert.ok(!all.includes('探针信'), 'kind=smoke 信零出（§1475 线并存）');
+  assert.match(all, /正常信/, '正常信零误伤');
 });
 
 test('TT-E2 per-seat 色稳定映射（§1504 件三·djb2 零硬编码）', () => {
@@ -137,6 +163,54 @@ test('TT-E2 per-seat 色稳定映射（§1504 件三·djb2 零硬编码）', () 
   const seats = ['ceo', 'c-duty-cos', 'c-duty-coo', 'm-cto', 'm-fsd', 'm-cos', 'm-coo', 'sde'];
   const distinct = new Set(seats.map((s) => seatColor(s)));
   assert.ok(distinct.size >= 3, '色分实际分散（≥3 色·非退化为单色恒映射）');
+});
+
+test('TT-F1 renderNewRows 增量形（§1508 第五件·append-only 拆形）', () => {
+  const ts = '2026-12-29T10:00:00+08:00';
+  const rows = [
+    { id: 'n1', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '新到信甲', created_at: ts },
+    { id: 'n2', state: 'pending', kind: 'chat', from_seat: 'c-duty-cos', to_seat: 'room', subject: '新到信乙', created_at: ts },
+  ];
+  // 空新到=零出（空串零打印·旧屏零触）
+  assert.equal(renderNewRows([], new Set()), '');
+  assert.equal(renderNewRows(rows, new Set(['n1', 'n2'])), '', '已见行零出（append-only 单元）');
+  // 新到块形：全 [新] 标注+聊天流形照守（色染/正文主色）
+  const block = renderNewRows(rows, new Set(['n1']));
+  assert.ok(block.includes('新到信乙'), '新到行出');
+  assert.ok(!block.includes('新到信甲'), '已见行零混入（seen diff 筛）');
+  assert.ok(block.includes('[新]'), '新到=全 [新] 标注');
+  assert.ok(block.includes(`${seatColor('c-duty-cos')}c-duty-cos`), '质感全链照守（per-seat 色染）');
+  // 跨日界分段照守（新到的昨日信=补投形·段头随行）
+  const late = renderNewRows([{ id: 'n3', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '昨日补投信', created_at: '2026-12-28T22:00:00+08:00' }], new Set(), Date.parse('2026-12-29T12:00:00+08:00'));
+  assert.match(late, /── 往期（昨日及更早·1 件）──/, '新到昨日信入往期段（日界分段照守）');
+});
+
+test('TT-F2 append-only 门判据①②：发送回显 msg_id 预 seen→下拍零流内追加+同信零二次显', () => {
+  const ts = '2026-12-29T10:00:00+08:00';
+  const sent = { id: 'self-1', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '我发的信', created_at: ts };
+  // 门判据①形：发送回显一行后 msg_id 预 seen（TUI handler 接线语义）——下拍 poll 该信零追加
+  const seenAfterSend = new Set(['self-1']);
+  assert.equal(renderNewRows([sent], seenAfterSend), '', '发送后 msg_id 预 seen→下拍零流内追加（回显即显形·旧屏零重绘）');
+  // 门判据②形：两 poll 周期零重复——首拍 seen.add 后二拍零出
+  const seen = new Set<string>();
+  const first = renderNewRows([sent], seen);
+  assert.ok(first.includes('我发的信'), '首拍新到出');
+  for (const id of ['self-1']) seen.add(id);   // draw() 尾 seen.add 接线语义
+  assert.equal(renderNewRows([sent], seen), '', '次拍同信零出（零二次显·seen 语义保持）');
+});
+
+test('TT-F3 append-only 门判据③：历史段首绘一次零重绘（seen 全填后增量=空）', () => {
+  const now = Date.parse('2026-12-29T12:00:00+08:00');
+  const historyRows = [
+    { id: 'h1', state: 'closed', kind: '流转', from_seat: 'c-duty-cos', to_seat: 'ceo', subject: '昨日老信', created_at: '2026-12-28T10:00:00+08:00' },
+    { id: 'h2', state: 'pending', kind: 'chat', from_seat: 'c-duty-coo', to_seat: 'room', subject: '今晨信', created_at: '2026-12-29T08:00:00+08:00' },
+  ];
+  // 首绘=renderMessages 全量（含往期段）
+  const fullView = renderMessages(historyRows, new Set(), now);
+  assert.match(fullView, /── 往期（昨日及更早·1 件）──/, '首绘含历史段');
+  // 首绘后 seen 全填（draw() 尾接线语义）→后续拍增量=空串（历史段零重出·状态条零重绘）
+  const seenAfterFirstDraw = new Set(['h1', 'h2']);
+  assert.equal(renderNewRows(historyRows, seenAfterFirstDraw, now), '', '后续 poll 零往期段重出（历史段首绘一次）');
 });
 
 test('TT-C1 斜杠治理占位（§1501 ④门判据·/add /kick /leave 词面教学回零进广播）', () => {

@@ -17,7 +17,7 @@
 // memberChangeLines 纯函数白盒；readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例·
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
-import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
@@ -66,15 +66,15 @@ export function handleSlashCommand(t: string): string | undefined {
   return `〔候排〕/${m[1]} 治理动作一期词面占位·TriMEM 面 T2 候排（名录真源=GET /v1/council/members）`;
 }
 
-/** 群聊语义视图滤面（§1504 件一·CEO 问②病灶主因修）：messages 默认视图=群聊语义——
- *  `to∈{room, caller} ∪ from=caller` 三并在视野（room 广播信+发给我的信+我发的信）·
- *  发给他席的信件信零出视野（信件时代误发信观感销——「为什么还是发给 m-cos」实锚）。
- *  私信面（to=其他席信件视图）候窗零过度设计（CTO 令如实注）。 */
-export function filterGroupView(rows: MessageRow[], caller: string): MessageRow[] {
+/** 群聊语义视图滤面（§1504 件一·§1506 第四件扩形=双维复合准入）：messages 默认视图=群聊语义——
+ *  `to∈{room, caller} ∧ from∈名录` 两维复合（房间准入·名录真源=council-members.json 运行时
+ *  缓存零硬编码·缺省=DEFAULT_KNOWN_SEATS 兜底三律）——非成员席信结构性零入（m-cos 自测信形
+ *  白盒实锚案）。私信面（to=其他席信件视图）候窗零过度设计（CTO 令如实注）。 */
+export function filterGroupView(rows: MessageRow[], caller: string, knownSeats: ReadonlySet<string> = DEFAULT_KNOWN_SEATS): MessageRow[] {
   return rows.filter((r) => {
     const to = String(r.to_seat ?? '');
     const from = String(r.from_seat ?? '');
-    return to === 'room' || to === caller || from === caller;
+    return (to === 'room' || to === caller) && knownSeats.has(from);
   });
 }
 
@@ -172,13 +172,17 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     if (r.exitCode === 0 && r.rows) {
       // §1426 键修：服务端行主键=msg_id（id=过渡兜底）——防自造键假读数
       const keyOf = (row: MessageRow): string => String(row.msg_id ?? row.id ?? '');
-      // §1504 件一：群聊语义视图滤（to∈{room,caller}∪from=caller——caller=本席 fromSeat 缺省 ceo）
-      const viewRows = filterGroupView(r.rows, deps.fromSeat ?? 'ceo');
-      if (firstDraw || viewRows.some((row) => keyOf(row) && !seen.has(keyOf(row)))) {
+      // §1504 件一+§1506 第四件：群聊语义视图滤（to∈{room,caller} ∧ from∈名录——caller=本席 fromSeat·名录=运行时缓存零硬编码）
+      const viewRows = filterGroupView(r.rows, deps.fromSeat ?? 'ceo', knownSeats);
+      // §1508 第五件：事件驱动 append-only——入会首绘一次全量（历史段+活跃段+状态条）·后续拍只追加新到行（renderNewRows 增量·旧行零触·历史段零重绘）
+      if (firstDraw) {
         const memberView = rm.exitCode === 0 && rm.rows
           ? renderRoster(rm.rows)
           : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
         out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, seen)}\n${memberView}`);
+      } else {
+        const increment = renderNewRows(viewRows, seen);
+        if (increment) out(increment);   // 空新到=零打印（旧屏零触）
       }
       for (const row of viewRows) { const k = keyOf(row); if (k) seen.add(k); }
       firstDraw = false;
@@ -201,7 +205,12 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     const m = mapNaturalToAction(t, aliasMap, knownSeats);   // §1489 三态（@alias 单发/裸词 room 广播/未知名教名册·运行时缓存零硬编码）
     if (!m.ok) out(`〔拒〕${m.reason}`);
     else {
-      void runMeetingAction(m.action, deps).then((r) => out(r.output));
+      void runMeetingAction(m.action, deps).then((r) => {
+        out(r.output);   // 发送回显一行（append-only·门判据①）
+        // §1508：发送成功后 msg_id 预 seen——下拍 poll 零流内追加（回显即显形·旧屏零重绘）
+        const mid = r.exitCode === 0 && m.action.action === 'send' ? (r.doc?.message as MessageRow | undefined)?.msg_id : undefined;
+        if (mid) seen.add(String(mid));
+      });
     }
     rl.prompt();
   });
