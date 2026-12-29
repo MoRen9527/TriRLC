@@ -408,11 +408,11 @@ function serializeTaskPlan(plan: TaskPlan): string {
 function formatTaskPlanProgress(plan: TaskPlan): string {
   const items = plan.items ?? [];
   const label = (it: TaskPlanItem) => `#${it.id} ${it.description}`;
-  const done = items.filter((it) => it.status === 'done');
-  const focus = plan.currentFocus ? items.find((it) => it.id === plan.currentFocus) : undefined;
-  const inProgress = focus ? [focus] : items.filter((it) => it.status === 'in_progress');
-  const claimedIds = new Set([...done, ...inProgress].map((it) => it.id));
-  const remaining = items.filter((it) => !claimedIds.has(it.id));
+  const done = items.filter((it: TaskPlanItem) => it.status === 'done');   // TS7006 债修（SDE 清单·protocol-adapter 依赖树型漂移面·显式注现役真型）
+  const focus = plan.currentFocus ? items.find((it: TaskPlanItem) => it.id === plan.currentFocus) : undefined;
+  const inProgress = focus ? [focus] : items.filter((it: TaskPlanItem) => it.status === 'in_progress');
+  const claimedIds = new Set([...done, ...inProgress].map((it: TaskPlanItem) => it.id));
+  const remaining = items.filter((it: TaskPlanItem) => !claimedIds.has(it.id));
   const fmt = (list: TaskPlanItem[]) => (list.length > 0 ? list.map(label).join('; ') : 'none');
   return (
     `[SYSTEM: Task progress — completed: ${fmt(done)} | in progress: ${fmt(inProgress)}`
@@ -428,10 +428,10 @@ function formatTaskPlanProgress(plan: TaskPlan): string {
  */
 export function formatTaskPlanChecklist(plan: TaskPlan | undefined): string {
   const items = (plan?.items ?? []).filter(
-    (it) => !!it && typeof it.id === 'string' && it.id !== '' && it.description.trim() !== '',
+    (it: TaskPlanItem) => !!it && typeof it.id === 'string' && it.id !== '' && it.description.trim() !== '',   // TS7006 债修随注
   );
   if (items.length === 0) return '';
-  const lines = items.map((it) => {
+  const lines = items.map((it: TaskPlanItem) => {
     const status = (it.status ?? '').trim().toLowerCase() || 'pending';
     return `- [#${it.id}] [${status}] ${it.description}`;
   });
@@ -518,7 +518,7 @@ export async function* runHarnessAgentLoop(
   const fr2Active = harness.continue_on_incomplete === true;
   const checkPrompt = harness.incomplete_check_prompt ?? harness.continue_prompt ?? INCOMPLETE_CHECK_PROMPT;
   const reminderTemplate = harness.progress_reminder_template ?? PROGRESS_REMINDER_TEMPLATE;
-  const planItems = (harness.task_plan?.items ?? []).filter((it) => !!it && typeof it.id === 'string' && it.id !== '');
+  const planItems = (harness.task_plan?.items ?? []).filter((it: TaskPlanItem) => !!it && typeof it.id === 'string' && it.id !== '');   // TS7006 债修随注
   const hasPlan = planItems.length > 0;
 
   // 重建的对话历史（system prompt 由每次重启的内部循环自行注入，这里不含 system 消息；
@@ -626,7 +626,7 @@ export async function* runHarnessAgentLoop(
 
     // FR-1：计划锚点（未全部完成且有变化时注入；全部 done 后不再注入）
     if (hasPlan) {
-      const allDone = planItems.every((it) => it.status === 'done');
+      const allDone = planItems.every((it: TaskPlanItem) => it.status === 'done');   // TS7006 债修随注
       const snapshot = serializeTaskPlan(harness.task_plan!);
       if (!allDone && snapshot !== lastPlanSnapshot) {
         sections.push(formatTaskPlanProgress(harness.task_plan!));
@@ -3024,7 +3024,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
               harness ? runHarnessAgentLoop(loopOptions, harness) : agentLoop(loopOptions),
               {
               model,
-              onSSE: (eventType, data) => {
+              onSSE: (eventType: string, data: object) => {   // TS7006 债修（照 protocol-adapter 包接口真型 anthropic-stream.d.ts）
                 if (eventType === 'content_block_delta' || eventType === 'message_delta') {
                   streamedContent = true;
                 } else if (eventType === 'content_block_start') {
