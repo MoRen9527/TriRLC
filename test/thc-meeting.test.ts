@@ -280,8 +280,9 @@ test('MT-J5 join 入会=journal 尾段渲染形（§1458 卡片/摘要混合·DE
   assert.match(r.output, /journal/);
   assert.match(r.output, /活跃\/往期分层/);                      // §1476 ③时间分层
   assert.match(r.output, /最近 5 事件/);
-  // 消息型=● 卡片（messages 回查命中·subject 全文面）
-  assert.match(r.output, /●\x1b\[0m k CV-9·m-cos→m-cto·卡片化件/, '● 行流卡片形');
+  // 消息型=聊天流卡片（§1501 聊天流形·messages 回查命中·发言人行+正文行 subject 全文面）
+  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[90mm-cos→m-cto·\d\d:\d\d\x1b\[0m/, '聊天流发言人行（kind 灰注+from→to·HH:MM）');
+  assert.match(r.output, /\n  卡片化件 \x1b\[90m#CV-9·pending\x1b\[0m/, '聊天流正文行（subject 全文+元数据灰注）');
   // 非消息型=● 摘要族（推进态绿）
   assert.match(r.output, /● .*已裁 CV-8→approve·\d\d:\d\d/);
   assert.match(r.output, /● .*CV-7 流转→closed·\d\d:\d\d/);
@@ -315,7 +316,7 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→PO
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /最高会议 journal/);
   assert.match(r.output, /已发送→m-cos·流转·pending/, '§1426 回执视图化照守');
-  assert.match(r.output, /●\x1b\[0m k CV-1·m-cos→m-fsd·s/, '§1476 ● 形尾段卡片');
+  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[90mm-cos→m-fsd·\d\d:\d\d/, '§1476 ● 形尾段（§1501 聊天流形发言人行）');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
   assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
   assert.match(calls[2]!, /^POST .*\/v1\/council\/messages$/);     // ③发信（继续交互）

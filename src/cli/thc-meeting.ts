@@ -227,19 +227,41 @@ export function isSmokeTitle(title: unknown): boolean {
   return typeof title === 'string' && title.includes('SMOKE TEST');
 }
 
-/** 消息流视图基元（§1476 重铸=● 状态行流形 CC token——pending 黄/推进态绿·[新]=seen diff·到达≠已读·smoke 标题滤 0.9.5）。 */
-export function renderMessages(rows: MessageRow[], seen?: Set<string>): string {
-  if (!rows.length) return '（消息流空·0 条）';
-  return rows
-    .filter((r) => !isSmokeTitle(r.subject))
-    .map((r) => {
-      const id = String(r.msg_id ?? r.id ?? '?');
-      const state = String(r.state ?? 'pending');
-      const dot = state === 'pending' ? `${C_YELLOW}●${C_RESET}` : `${C_GREEN}●${C_RESET}`;
-      const fresh = seen && !seen.has(id) ? ' [新]' : '';
-      return `${dot} ${String(r.kind ?? '')} ${id}·${String(r.from_seat ?? '?')}→${String(r.to_seat ?? '?')}·${String(r.subject ?? '')} ${C_GRAY}${state}${C_RESET}${fresh}`;
-    })
-    .join('\n');
+/** 消息流视图基元（§1501 呈现层重铸=CC 聊天流惯例线性文本流——三层线性：发言人行/正文行/系统行
+ *  混排·零卡片零盒子零表格（IA 对表卷 c73d7f44d 四栏对号）——● 状态行流形 §1476 色语义照守
+ *  （pending 黄/推进态绿）·[新]=seen diff·到达≠已读·smoke 标题滤 0.9.5 照守。
+ *  老信分层不混排（§1501 令①·照 §1476 journal 24h 界形）：created_at ≥24h 前=往期段
+ *  `── 往期 ──` dim 分隔·活跃段老信零混入（白盒 RM-2 断言）。kind=chat（房间聊天流主体）
+ *  词面摘除（冗余机制面）·非 chat kind 灰注保留（派单/验锚等辨识）。 */
+export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: number = Date.now()): string {
+  const live = rows.filter((r) => !isSmokeTitle(r.subject));
+  if (!live.length) return '（消息流空·0 条）';
+  const dayMs = 24 * 3600 * 1000;
+  const renderOne = (r: MessageRow): string => {
+    const id = String(r.msg_id ?? r.id ?? '?');
+    const state = String(r.state ?? 'pending');
+    const kind = String(r.kind ?? '');
+    const fresh = seen && !seen.has(id) ? ' [新]' : '';
+    const dot = state === 'pending' ? `${C_YELLOW}●${C_RESET}` : `${C_GREEN}●${C_RESET}`;
+    const kindFace = kind && kind !== 'chat' ? `${C_GRAY}${kind} ${C_RESET}` : '';
+    // 发言人行：● from→to HH:MM（+非 chat kind 灰注）+ [新]
+    const head = `${dot} ${kindFace}${C_GRAY}${String(r.from_seat ?? '?')}→${String(r.to_seat ?? '?')}·${hhmm(r.created_at)}${C_RESET}${fresh}`;
+    // 正文行：subject 主体+元数据灰注（#id·state——裁决引用位·次要面）
+    const bodyLine = `  ${String(r.subject ?? '')} ${C_GRAY}#${id}·${state}${C_RESET}`;
+    // body 续行（dim 缩进·若有）
+    const detail = r.body ? `\n  ${C_DIM}${String(r.body)}${C_RESET}` : '';
+    return `${head}\n${bodyLine}${detail}`;
+  };
+  const active: string[] = [];
+  const past: string[] = [];
+  for (const r of live) {
+    const t = Date.parse(String(r.created_at ?? ''));
+    (Number.isFinite(t) && now - t >= dayMs ? past : active).push(renderOne(r));
+  }
+  const parts: string[] = [];
+  if (active.length) parts.push(active.join('\n'));
+  if (past.length) parts.push(`${C_DIM}── 往期（24h 前·老信分层不混排）──${C_RESET}\n${past.join('\n')}`);
+  return parts.join('\n');
 }
 
 /** HH:MM 渲染（created_at ISO→本地时；无值/非法=本地 now/--:--）。 */
@@ -321,13 +343,15 @@ async function callTos(deps: MeetingCliDeps, method: string, path: string, body?
 /** journal 尾段缺省边界（§1405 令②·tail 20 默认·语义边界候 CPO 定技术默认形）。 */
 export const MEETING_JOURNAL_TAIL_DEFAULT = 20;
 
-// ── CC-compatible ANSI token（§1476 渲染 UX 重做·风格基准=r-ink-tui theme token 对表映射——零依赖 ANSI 直出）──
-const C_YELLOW = '\x1b[33m';   // ● pending/运行态（CC toolUse token）
-const C_GREEN = '\x1b[32m';    // ● done/推进态（CC toolUseDone）
-const C_RED = '\x1b[31m';      // ● error（CC toolUseError）
-const C_DIM = '\x1b[2m';       // 往期/候命 dim（CC dimText）
-const C_GRAY = '\x1b[90m';     // 次要文本（CC secondaryText）
-const C_RESET = '\x1b[0m';
+// ── CC-compatible ANSI token（§1476 渲染 UX 重做·§1501 theme 单源收敛——风格基准=r-ink-tui
+// theme.ts token 对表映射（warning=yellow/success=green/error=red/info=cyan/dimText=gray），
+// 零依赖 ANSI 直出·本件=唯一 ANSI 字面定义位（TUI 面一律 import 消费——零第二色源·门判据①）──
+export const C_YELLOW = '\x1b[33m';   // ● pending/运行态（CC toolUse token）
+export const C_GREEN = '\x1b[32m';    // ● done/推进态（CC toolUseDone）
+export const C_RED = '\x1b[31m';      // ● error（CC toolUseError）
+export const C_DIM = '\x1b[2m';       // 往期/候命 dim（CC dimText）
+export const C_GRAY = '\x1b[90m';     // 次要文本（CC secondaryText）
+export const C_RESET = '\x1b[0m';
 
 /** journal 事件行（§1476 渲染 UX 重做·● 行流形——机制事件滤除返回 null：notify_leg 整型+failed 态+render_only 零出用户面·smoke kind 零出）。 */
 export function renderJournalEvent(row: MessageRow, msgCard?: MessageRow): string | null {

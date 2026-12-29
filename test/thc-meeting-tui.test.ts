@@ -1,45 +1,142 @@
-// meeting 视图层轻件白盒（§1408+§1412 调形·视图纯函数面）
-// 覆盖: renderMessages 消息流视图（空面/行格式/seen diff [新] 标注）+
-// renderMembers 成员状态视图（同流推导零第二事实源）+
+// meeting 视图层轻件白盒（§1408+§1412 调形·§1501 呈现层重做随铸·视图纯函数面）
+// 覆盖: renderMessages 消息流视图（空面/聊天流三层线性/seen diff [新]/老信 24h 分层/零卡片盒子）+
+// renderRoster 单行状态条 IA 形（●在会/○候命灰标）+renderMembers 推导降级形（room 摘除）+
+// handleSlashCommand 斜杠治理占位（/add /kick /leave 词面教学回）+
+// memberChangeLines 成员变更系统行（加入/退出/增量）+
+// MEETING_PROMPT ❯ 形+theme 零第二色源（TUI 文件零 ANSI 字面扫描）+
 // pollMessages 轮询一次（端点/双头鉴权/rows 透传/降级态）+
 // resolvePollMs 间隔解析（兜底三律：缺省/显式恒覆盖/非法落缺省）。
 // readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs } from '../src/cli/thc-meeting-tui.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 
-test('TT-A1 renderMessages 消息流视图：空面读数+行格式+seen diff [新] 标注', () => {
+test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
   assert.match(renderMessages([]), /消息流空·0 条/);
   const rows = [
-    { id: 'm-1', state: 'pending', kind: 'tophigh', from_seat: 'm-cos', to_seat: 'ceo', subject: '急件' },
-    { id: 'm-2', state: 'ruling_done', kind: '流转', from_seat: 'ceo', to_seat: 'm-coo', subject: '派工' },
+    { id: 'm-1', state: 'pending', kind: '派单', from_seat: 'm-cos', to_seat: 'ceo', subject: '急件', created_at: '2026-12-29T10:00:00+08:00' },
+    { id: 'm-2', state: 'ruling_done', kind: '流转', from_seat: 'ceo', to_seat: 'm-coo', subject: '派工', created_at: '2026-12-29T11:00:00+08:00' },
   ];
   const all = renderMessages(rows);
-  assert.match(all, /●\x1b\[0m 流转 m-2·ceo→m-coo·派工 .*ruling_done/, '● 行流形（CC token·pending 黄/推进绿·state 行尾 gray 段）');
-  assert.match(all, /m-1·m-cos→ceo·急件/);
+  // 发言人行：● 色（pending 黄/推进绿）+ kind 灰注段+from→to·HH:MM 灰段（零 seen=零 [新]）
+  assert.match(all, /\x1b\[32m●\x1b\[0m \x1b\[90m流转 \x1b\[0m\x1b\[90mceo→m-coo·\d\d:\d\d\x1b\[0m\n  派工/, '发言人行→正文行三层线性（推进绿 ●）');
+  assert.match(all, /\x1b\[33m●\x1b\[0m \x1b\[90m派单 \x1b\[0m\x1b\[90mm-cos→ceo·\d\d:\d\d/, 'pending 黄 ●');
+  assert.ok(!all.includes('[新]'), '零 seen 调用零 [新] 标注');
+  // 正文行：subject 主体+元数据灰注（#id·state）
+  assert.match(all, /^  急件 \x1b\[90m#m-1·pending\x1b\[0m$/m, '正文行缩进+元数据灰注');
   // seen diff：新到 [新]·已见零标注
   const seen = new Set(['m-1']);
   const diffed = renderMessages(rows, seen);
-  assert.ok(!diffed.split('\n')[0].includes('[新]'), '已见零 [新]（行尾无标注·state 段插中间宽守）');
-  assert.match(diffed, /派工 .*\[新\]/, 'state 段插中间宽匹配');
+  assert.ok(!diffed.split('\n').some((l) => l.includes('m-cos→ceo') && l.includes('[新]')), '已见 m-1 发言人行零 [新]');
+  assert.ok(diffed.split('\n').some((l) => l.includes('ceo→m-coo') && l.includes('[新]')), '新到 m-2 发言人行 [新]');
+  assert.match(diffed, /派工 \x1b\[90m#m-2·ruling_done\x1b\[0m/, '正文行元数据照显');
 });
 
-test('TT-A2 成员视图（§1458 b 件随改）：renderRoster 在册单维（名录驱动真源）+renderMembers 推导降级形', () => {
-  // 在册单维（members 端点真源·名录文件序尊重·role 有则括注）
-  const members = [{ seat: 'm-coo', role: 'COO' }, { seat: 'ceo' }, { seat: 'm-cos', role: 'COS' }];
-  assert.match(renderRoster(members), /在册 3 席：m-coo\(COO\) · ceo · m-cos\(COS\)/);
-  assert.match(renderRoster([]), /在册名录空/);
-  // 推导降级形（members 端点拉败兜底·§1412 形如实注）
+test('TT-A1b chat kind 词面摘除+body 续行 dim', () => {
   const rows = [
-    { id: 'm-1', from_seat: 'm-coo', to_seat: 'ceo' },
-    { id: 'm-2', from_seat: 'm-cos', to_seat: 'm-coo' },
-    { id: 'm-3', from_seat: 'ceo', to_seat: 'm-cos' },
+    { id: 'm-3', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '房聊发言', body: '正文续行内容', created_at: '2026-12-29T10:30:00+08:00' },
   ];
-  assert.match(renderMembers(rows), /在场席位（消息流推导降级·3）：ceo · m-coo · m-cos/, '去重+排序');
+  const all = renderMessages(rows);
+  assert.ok(!all.includes('chat '), 'kind=chat 词面零出（聊天流主体冗余摘除）');
+  assert.match(all, /ceo→room·\d\d:\d\d/, 'chat 信发言人行照显');
+  assert.match(all, /\n  \x1b\[2m正文续行内容\x1b\[0m/, 'body 续行 dim 缩进');
+});
+
+test('TT-A2 老信分层不混排（§1501 令①·24h 界照 §1476 journal 形）：活跃段/往期段显式分隔', () => {
+  const now = Date.parse('2026-12-29T12:00:00+08:00');
+  const rows = [
+    { id: 'm-old', state: 'closed', kind: '流转', from_seat: 'm-cos', to_seat: 'ceo', subject: '昨日老信', created_at: '2026-12-28T10:00:00+08:00' },  // 26h 前→往期
+    { id: 'm-new', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '今日新信', created_at: '2026-12-29T11:30:00+08:00' },  // 0.5h 前→活跃
+  ];
+  const all = renderMessages(rows, undefined, now);
+  const pastIdx = all.indexOf('── 往期');
+  const newIdx = all.indexOf('今日新信');
+  const oldIdx = all.indexOf('昨日老信');
+  assert.ok(pastIdx >= 0, '往期段分隔头在（`── 往期 ──` dim 形）');
+  assert.ok(newIdx >= 0 && pastIdx >= 0 && oldIdx >= 0, '两信均在面');
+  assert.ok(newIdx < pastIdx && pastIdx < oldIdx, '活跃段在前·往期段在后·老信零混入活跃流（顺序断言）');
+  assert.match(all, /\x1b\[2m── 往期（24h 前·老信分层不混排）──\x1b\[0m/, '分隔头 dim token');
+  // 纯活跃面零往期头
+  const fresh = renderMessages([{ id: 'm-n', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '今信', created_at: '2026-12-29T11:00:00+08:00' }], undefined, now);
+  assert.ok(!fresh.includes('往期'), '纯活跃面零往期段头');
+  // 无时戳信=活跃面（NaN 零分层·如实）
+  const noTs = renderMessages([{ id: 'm-x', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '无时戳信' }], undefined, now);
+  assert.ok(!noTs.includes('往期'), 'created_at 缺=活跃面（不误判老信）');
+});
+
+test('TT-A3 线性文本流形断言（门判据③）：零卡片零盒子零表格框字符', () => {
+  const rows = [
+    { id: 'm-1', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: 's1', created_at: '2026-12-29T10:00:00+08:00' },
+    { id: 'm-2', state: 'ruling_done', kind: '派单', from_seat: 'm-cos', to_seat: 'ceo', subject: 's2', body: 'b2', created_at: '2026-12-29T10:01:00+08:00' },
+  ];
+  const all = renderMessages(rows);
+  for (const ch of ['│', '┌', '┐', '└', '┘', '├', '┤', '╔', '║', '═', '╭', '╮']) {
+    assert.ok(!all.includes(ch), `框字符零出（线性文本流·禁 ${ch}）`);
+  }
+  assert.ok(all.split('\n').every((l) => !l.includes('|')), '表格竖线零出');
+});
+
+test('TT-B1 成员单行状态条 IA 形（§1501 ②门判据④）：●在会/○候命灰标逐字+零旧形', () => {
+  const members = [{ seat: 'ceo' }, { seat: 'c-duty-cos' }, { seat: 'c-duty-coo', status: 'standby' }];
+  const line = renderRoster(members);
+  assert.equal(line, `成员: ceo● c-duty-cos● \x1b[2mc-duty-coo○候命\x1b[0m`, 'IA 对表卷正形逐字（●正色/○候命 dim）');
+  assert.match(renderRoster([]), /成员: （名录空/, '空名录如实注');
+  // 零旧形断言（§1475 在册 N 席/role 括注退役——IA 正形一行式简形）
+  assert.ok(!line.includes('在册'), '「在册 N 席」旧形零出');
+  assert.ok(!line.includes('('), 'role 括注零出（IA 逐字形）');
+});
+
+test('TT-B2 推导降级形（members 拉败兜底）：room 摘除+降级标注', () => {
+  const rows = [
+    { id: 'm-1', from_seat: 'ceo', to_seat: 'room' },
+    { id: 'm-2', from_seat: 'm-cos', to_seat: 'ceo' },
+    { id: 'm-3', from_seat: 'room', to_seat: 'm-coo' },
+  ];
+  const line = renderMembers(rows);
+  assert.match(line, /成员（消息流推导降级）: ceo● m-coo● m-cos●/, 'room 摘除（广播目标非席位）+去重排序');
   assert.match(renderMembers([]), /成员面空/);
 });
 
-test('TT-A3 pollMessages 轮询一次：GET messages 端点+双头鉴权+rows 透传+降级态', async () => {
+test('TT-C1 斜杠治理占位（§1501 ④门判据·/add /kick /leave 词面教学回零进广播）', () => {
+  assert.match(handleSlashCommand('/add c-duty-fsd')!, /〔候排〕\/add 治理动作一期词面占位·TriMEM 面 T2 候排/);
+  assert.match(handleSlashCommand('/kick ceo')!, /〔候排〕\/kick/);
+  assert.match(handleSlashCommand('/leave')!, /〔候排〕\/leave/);
+  assert.equal(handleSlashCommand('/list'), undefined, '现役斜杠零拦（/list 照役）');
+  assert.equal(handleSlashCommand('/quit'), undefined, '/quit 照役');
+  assert.equal(handleSlashCommand('普通发言'), undefined, '非斜杠零拦（走自然语三态）');
+  assert.equal(handleSlashCommand('/adddd'), undefined, '前缀近似词零误拦（\\b 词界）');
+  assert.equal(handleSlashCommand('@ceo 你好'), undefined, '@定向零拦（§1489 照守）');
+});
+
+test('TT-C2 成员变更流内系统行（IA §二·[成员] X 加入/退出·增量 diff）', () => {
+  // 增量：A 在→A+B
+  const lines1 = memberChangeLines(new Set(['ceo']), [{ seat: 'ceo' }, { seat: 'c-duty-fsd' }]);
+  assert.deepEqual(lines1, ['[成员] c-duty-fsd 加入']);
+  // 退出：A+B→B
+  const lines2 = memberChangeLines(new Set(['ceo', 'c-duty-fsd']), [{ seat: 'c-duty-fsd' }]);
+  assert.deepEqual(lines2, ['[成员] ceo 退出']);
+  // 双向同时（加入行先·退出行后·各段内排序确定性）
+  const lines3 = memberChangeLines(new Set(['b', 'a']), [{ seat: 'c' }, { seat: 'a' }]);
+  assert.deepEqual(lines3, ['[成员] c 加入', '[成员] b 退出']);
+  // 首拍初始化语义（prev 空=全量加入候选——壳面 memberInit 拦·纯函数如实产出）
+  const lines4 = memberChangeLines(new Set(), [{ seat: 'ceo' }, { seat: 'm-cos' }]);
+  assert.deepEqual(lines4, ['[成员] ceo 加入', '[成员] m-cos 加入']);
+  // 零变更零出
+  assert.deepEqual(memberChangeLines(new Set(['ceo']), [{ seat: 'ceo' }]), []);
+});
+
+test('TT-C3 ❯ 输入面 prompt（§1501 ③·CC 同构）+theme 零第二色源（门判据①·TUI 文件零 ANSI 字面）', () => {
+  assert.equal(MEETING_PROMPT, '❯ ', '单行 ❯ prompt（替现役 meeting> 形）');
+  // TUI 文件零 ANSI 字面（token 一律 import 自 thc-meeting C_*·theme 单源）
+  const tuiSrc = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  const ansiLiterals = tuiSrc.match(/'\\x1b\[/g) ?? [];
+  assert.equal(ansiLiterals.length, 0, 'thc-meeting-tui.ts 零 ANSI 字面定义（import C_* 单源消费）');
+  assert.ok(tuiSrc.includes("from './thc-meeting.js'"), 'token 消费面=thc-meeting import');
+});
+
+test('TT-D1 pollMessages 轮询一次：GET messages 端点+双头鉴权+rows 透传+降级态', async () => {
   const calls: { url: string; headers?: Record<string, string> }[] = [];
   const fetchFn = (async (url: unknown, init?: { headers?: Record<string, string> }) => {
     calls.push({ url: String(url), headers: init?.headers });
@@ -59,9 +156,25 @@ test('TT-A3 pollMessages 轮询一次：GET messages 端点+双头鉴权+rows �
   assert.match(rf.output, /TCOS unreachable/);
 });
 
-test('TT-A4 resolvePollMs 兜底三律：缺省 5000/显式恒覆盖/非法落缺省（下限 1s）', () => {
+test('TT-D2 resolvePollMs 兜底三律：缺省 5000/显式恒覆盖/非法落缺省（下限 1s）', () => {
   assert.equal(resolvePollMs(undefined), 5000);
   assert.equal(resolvePollMs('8000'), 8000, '显式配置恒覆盖');
   assert.equal(resolvePollMs('500'), 5000, '低于下限 1s 落缺省（防打爆）');
   assert.equal(resolvePollMs('abc'), 5000, '非法落缺省');
+});
+
+test('TT-D3 pollMembers 名录端点：GET members+rows 透传+降级态', async () => {
+  const calls: string[] = [];
+  const fetchFn = (async (url: unknown) => {
+    calls.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ ok: true, members: [{ seat: 'ceo' }] }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const r = await pollMembers({ fetchFn, token: 'tk', fromSeat: 'ceo' });
+  assert.equal(r.exitCode, 0);
+  assert.equal(r.rows?.length, 1);
+  assert.match(calls[0]!, /\/v1\/council\/members$/);
+  const failFn = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+  const rf = await pollMembers({ fetchFn: failFn, token: 't' });
+  assert.equal(rf.exitCode, 3);
+  assert.match(rf.output, /members 拉取失败/);
 });

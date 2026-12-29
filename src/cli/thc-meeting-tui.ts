@@ -1,6 +1,11 @@
 // ── thc 最高会议 meeting 视图层轻件（§1408 ①·§1412 勘误调形：复用现役交互面扩形·非新写壳）──
-// 零依赖 node:readline 现役交互原语+视图渲染轻件两视图（消息流视图 renderMessages/成员状态视图
-// renderMembers——同流推导零第二事实源）·ink 依赖形候随升级。
+// §1501 呈现层重做（CEO 19:38 令·类 claude code 风格聊天 TUI·IA 对表卷 c73d7f44d 四栏对号）：
+// 五元素=①消息流主体线性文本流（发言行+系统行混排·零卡片零盒子零分栏）②成员状态单行状态条
+// （`成员: ceo● c-duty-cos● c-duty-coo○候命`·●在会/○候命灰标·名录驱动）③输入面底部单行 `❯`
+// 提示（CC 同构）④治理动作斜杠命令（/add /kick /leave 一期词面占位·TriMEM 面 T2 候排）
+// ⑤@定向行内（§1489 照守）——老信分层不混排（renderMessages 24h 界·令①）。
+// 零依赖 node:readline 现役交互原语+视图渲染轻件（ink 依赖形候随升级）；ANSI token 一律 import
+// 自 thc-meeting.js C_*（theme 单源零第二色源·门判据①——本文件零 ANSI 字面）。
 // 三面：①消息流=轮询 GET /v1/council/messages（全量 diff 新到 [新] 标注）②历史=journal 尾段
 // 先吐（入会即恢复缺省内建·§1405 令②复用 fetchJournalTail）③输入=readline prompt（双模一体=
 // 会话自然语发信+快捷动作 /list·/quit 同一 journal 流·无第二事实源）。
@@ -8,10 +13,14 @@
 // 达≠已读（已读回执候窗不造）；命令管治理聊天管内容 TUI 管在场。
 // 通道 MVP=轮询过渡（REST 现役零服务端改造即用·间隔 env THC_MEETING_POLL_MS 缺省 5s 起步·
 // 显式配置恒覆盖·非法落缺省=兜底三律）——ws 端点二期（服务端 TCOS ws 改造窗·独立窗候排）。
-// 测试面：renderMessages/renderMembers/pollMessages/resolvePollMs 纯函数白盒；readline 循环壳=
-// 薄壳手测档（CEO 手测=验收主线照 T1 先例·UI 交付渲染验证门=非作者手测）。
+// 测试面：renderMessages/renderRoster/renderMembers/pollMessages/resolvePollMs/handleSlashCommand/
+// memberChangeLines 纯函数白盒；readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例·
+// UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
-import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+
+/** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
+export const MEETING_PROMPT = '❯ ';
 
 // 视图基元自 thc-meeting 移居（§1426 防环）——re-export 保 tui 面消费路径兼容
 export { renderMessages };
@@ -23,25 +32,48 @@ export interface PollResult {
   rows?: MessageRow[];
 }
 
-/** 成员状态视图·在册单维（§1475 件 b 重做·council-members.json 名录真源零第二事实源——c-duty=灰色候命形 §1449 dim·ceo 正色；两维在册/在线候 CPO 定稿随 patch 微调）。 */
+/** 成员状态视图·单行状态条（§1501 ②·IA 对表卷四栏对号逐字形：`成员: ceo● c-duty-cos●
+ *  c-duty-coo○候命`——●在会正色/○候命灰标 dim（CC dimText token）·名录驱动零消息流推导
+ *  （§1475 线零回退·council-members.json 真源）。禁列照守：成员卡片/侧栏头像墙零入。 */
 export function renderRoster(members: MessageRow[]): string {
-  if (!members.length) return '（在册名录空·council-members.json 面候补录）';
-  const items = members.map((m) => {
-    const base = `${String(m.seat)}${m.role ? `(${String(m.role)})` : ''}`;
-    return m.status === 'standby' ? `\x1b[2m${base}·候命\x1b[0m` : base;
-  });
-  return `在册 ${members.length} 席：${items.join(' · ')}`;
+  if (!members.length) return '成员: （名录空·council-members.json 面候补录）';
+  const items = members.map((m) =>
+    m.status === 'standby'
+      ? `${C_DIM}${String(m.seat)}○候命${C_RESET}`
+      : `${String(m.seat)}●`,
+  );
+  return `成员: ${items.join(' ')}`;
 }
 
-/** 成员状态视图·推导降级形（members 端点拉败时兜底·消息流 from/to 同流推导——§1412 形）。 */
+/** 成员状态视图·推导降级形（members 端点拉败时兜底·消息流 from/to 同流推导——§1412 形；
+ *  to=room 摘除（room=广播目标非席位身份·§1489 from=room 同训）。 */
 export function renderMembers(rows: MessageRow[]): string {
   const seats = new Set<string>();
   for (const r of rows) {
     if (r.from_seat) seats.add(String(r.from_seat));
-    if (r.to_seat) seats.add(String(r.to_seat));
+    const to = r.to_seat ? String(r.to_seat) : '';
+    if (to && to !== 'room') seats.add(to);
   }
-  if (!seats.size) return '（成员面空·消息流零推导）';
-  return `在场席位（消息流推导降级·${seats.size}）：${[...seats].sort().join(' · ')}`;
+  if (!seats.size) return '成员: （成员面空·消息流零推导）';
+  return `成员（消息流推导降级）: ${[...seats].sort().map((s) => `${s}●`).join(' ')}`;
+}
+
+/** 斜杠治理命令·一期词面占位（§1501 ④·IA 对表卷治理动作=/add /kick /leave 斜杠命令——
+ *  治理权 §1401 召集人面·TriMEM 面 T2 候排——一期识别+教学回零误报未知命令·不进广播流）。 */
+export function handleSlashCommand(t: string): string | undefined {
+  const m = t.match(/^\/(add|kick|leave)\b/);
+  if (!m) return undefined;
+  return `〔候排〕/${m[1]} 治理动作一期词面占位·TriMEM 面 T2 候排（名录真源=GET /v1/council/members）`;
+}
+
+/** 成员变更流内系统行（§1501·IA 对表卷 §二正形：`[成员] X 加入`/`[成员] X 退出`——
+ *  prev 空=初始化拍零出（首拍不报全量·变更即记录）。 */
+export function memberChangeLines(prev: Set<string>, members: MessageRow[]): string[] {
+  const next = new Set(members.map((m) => String(m.seat)));
+  const lines: string[] = [];
+  for (const s of [...next].sort()) if (!prev.has(s)) lines.push(`[成员] ${s} 加入`);
+  for (const s of [...prev].sort()) if (!next.has(s)) lines.push(`[成员] ${s} 退出`);
+  return lines;
 }
 
 /** 轮询一次（GET /v1/council/messages·REST 现役直用）。 */
@@ -104,9 +136,12 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
 
   // ②消息流面：首绘+轮询（seen diff 新到标注）·成员视图=在册名录优先（§1458 b 件·推导形降降级态）
   // §1489 件②：alias/knownSeats 运行时缓存（members 端点真源覆盖缺省表·零硬编码——输入三态解析消费）
+  // §1501：成员变更 diff（上拍 seat 集 vs 本拍→流内系统行+状态条翻新——IA §二三处同源一拍）
   let aliasMap = new Map(DEFAULT_ALIAS_MAP);
   let knownSeats = new Set(DEFAULT_KNOWN_SEATS);
   const seen = new Set<string>();
+  const prevSeats = new Set<string>();
+  let memberInit = false;
   let firstDraw = true;
   const draw = async (): Promise<void> => {
     const [r, rm] = await Promise.all([
@@ -116,6 +151,11 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     if (rm.exitCode === 0 && rm.rows) {
       aliasMap = new Map((rm.rows ?? []).flatMap((m) => (Array.isArray(m.alias) ? (m.alias as string[]).map((a) => [a, String(m.seat)] as const) : [])));
       knownSeats = new Set((rm.rows ?? []).map((m) => String(m.seat)));
+      const changes = memberChangeLines(prevSeats, rm.rows);   // 首拍 prevSeats 空=全量「加入」候选——memberInit 拦零报
+      if (memberInit) for (const line of changes) out(`${C_GRAY}${line}${C_RESET}`);
+      prevSeats.clear();                                       // 每拍无条件更新（次拍起 diff=真增量）
+      for (const row of rm.rows) prevSeats.add(String(row.seat));
+      memberInit = true;
     }
     if (r.exitCode === 0 && r.rows) {
       // §1426 键修：服务端行主键=msg_id（id=过渡兜底）——防自造键假读数
@@ -124,16 +164,16 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         const memberView = rm.exitCode === 0 && rm.rows
           ? renderRoster(rm.rows)
           : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
-        out(`── 消息流（poll ${pollMs}ms·/list 刷新·/quit 退出）──\n${renderMessages(r.rows, seen)}\n${memberView}`);
+        out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(r.rows, seen)}\n${memberView}`);
       }
       for (const row of r.rows) { const k = keyOf(row); if (k) seen.add(k); }
       firstDraw = false;
     } else {
-      out(`── 消息流轮询失败（exit ${r.exitCode}）·${r.output.slice(0, 120)}`);
+      out(`〔消息流〕轮询失败（exit ${r.exitCode}）·${r.output.slice(0, 120)}`);
     }
   };
 
-  const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: 'meeting> ' });
+  const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: MEETING_PROMPT });
   const timer = setInterval(() => { void draw(); }, pollMs);
   timer.unref();
 
@@ -141,6 +181,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     const t = line.trim();
     if (t === '/quit' || t === '/q') { rl.close(); return; }
     if (t === '/list') { void draw().then(() => rl.prompt()); return; }
+    const slash = handleSlashCommand(t);   // §1501 ④：治理斜杠占位拦（不进广播流）
+    if (slash) { out(`${C_GRAY}${slash}${C_RESET}`); rl.prompt(); return; }
     if (!t) { rl.prompt(); return; }
     const m = mapNaturalToAction(t, aliasMap, knownSeats);   // §1489 三态（@alias 单发/裸词 room 广播/未知名教名册·运行时缓存零硬编码）
     if (!m.ok) out(`〔拒〕${m.reason}`);
