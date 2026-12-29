@@ -213,6 +213,34 @@ test('TT-F3 append-only 门判据③：历史段首绘一次零重绘（seen 全
   assert.equal(renderNewRows(historyRows, seenAfterFirstDraw, now), '', '后续 poll 零往期段重出（历史段首绘一次）');
 });
 
+test('TT-G1 合一区组合语义（§1512·区级零重复+跨区 msg_id 单现+历史信零 [新]）', () => {
+  const now = Date.parse('2026-12-29T12:00:00+08:00');
+  const rows = [
+    { id: 'u1', state: 'closed', kind: '流转', from_seat: 'c-duty-cos', to_seat: 'ceo', subject: '昨日历史信', created_at: '2026-12-28T10:00:00+08:00' },
+    { id: 'u2', state: 'pending', kind: 'chat', from_seat: 'c-duty-coo', to_seat: 'room', subject: '今晨信', created_at: '2026-12-29T08:00:00+08:00' },
+  ];
+  // 合一区首绘全量（历史段+活跃段一次成形·零尾段独立区·零 seen 参=历史恢复面零 [新]）
+  const seen = new Set<string>();
+  const firstPaint = renderMessages(rows, undefined, now);
+  assert.match(firstPaint, /── 往期（昨日及更早·1 件）──/, '首绘全量含历史段（入会恢复面）');
+  assert.ok(!firstPaint.includes('[新]'), '历史信零 [新]（首绘面·误标实锚根除）');
+  // seen 全量入集（draw() 尾接线语义）→增量零重出（同信单现·四卡形根除）
+  for (const r of rows) seen.add(String(r.id));
+  assert.equal(renderNewRows(rows, seen, now), '', '同信零重出（区级零重复·跨区 msg_id 单现——尾段区废除后零第二区）');
+  // 真新到信才 [新]（发新信零误标形）
+  const freshBlock = renderNewRows([{ id: 'u3', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '刚发的信', created_at: '2026-12-29T11:55:00+08:00' }], seen, now);
+  assert.ok(freshBlock.includes('[新]'), '真新到信 [新] 标注照守');
+  assert.ok(!freshBlock.includes('历史信'), '历史信零混入增量块');
+});
+
+test('TT-G2 合一区源级断言（§1512·TUI 面零尾段区消费——fetchJournalTail 摘除）', () => {
+  // TUI 文件零 fetchJournalTail 字面（尾段区废除·合一区形——CLI join 单命令面另行消费照役）
+  const tuiSrc = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  assert.ok(!tuiSrc.includes('fetchJournalTail'), 'TUI 面零尾段区消费（独立区摘除·零跨区复显结构性消除）');
+  assert.ok(tuiSrc.includes('renderNewRows'), 'append-only 增量形照役（0.9.10 形回归）');
+  // append-only 四断言照役回归（TT-F 族引）+区级断言（TT-G1）——壳面循环域纯函数组合全覆盖
+});
+
 test('TT-C1 斜杠治理占位（§1501 ④门判据·/add /kick /leave 词面教学回零进广播）', () => {
   assert.match(handleSlashCommand('/add c-duty-fsd')!, /〔候排〕\/add 治理动作一期词面占位·TriMEM 面 T2 候排/);
   assert.match(handleSlashCommand('/kick ceo')!, /〔候排〕\/kick/);

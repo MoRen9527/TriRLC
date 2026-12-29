@@ -6,8 +6,8 @@
 // ⑤@定向行内（§1489 照守）——老信分层不混排（renderMessages 24h 界·令①）。
 // 零依赖 node:readline 现役交互原语+视图渲染轻件（ink 依赖形候随升级）；ANSI token 一律 import
 // 自 thc-meeting.js C_*（theme 单源零第二色源·门判据①——本文件零 ANSI 字面）。
-// 三面：①消息流=轮询 GET /v1/council/messages（全量 diff 新到 [新] 标注）②历史=journal 尾段
-// 先吐（入会即恢复缺省内建·§1405 令②复用 fetchJournalTail）③输入=readline prompt（双模一体=
+// 三面（§1512 合一区形）：①消息流=轮询 GET /v1/council/messages（入会首绘一次全量=入会恢复
+// 历史面已含·后续 append-only 增量）②输入=readline prompt（双模一体=
 // 会话自然语发信+快捷动作 /list·/quit 同一 journal 流·无第二事实源）。
 // 语义约束照守（§1408 两审增）：防 UI 复杂化红线=六面板六视图禁入一期（两视图+输入面即止）；到
 // 达≠已读（已读回执候窗不造）；命令管治理聊天管内容 TUI 管在场。
@@ -17,7 +17,7 @@
 // memberChangeLines 纯函数白盒；readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例·
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
-import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
@@ -137,16 +137,15 @@ export async function pollMembers(deps: MeetingCliDeps): Promise<PollResult> {
   }
 }
 
-/** TUI 主循环（交互壳·journal 尾段先吐→消息流轮询→readline 输入面；/quit/EOF 退出）。 */
+/** TUI 主循环（交互壳·§1512 合一区形：入会首绘一次全量（历史段+活跃段+状态条·seen 全量入集）
+ *  →append-only 增量→readline 输入面；/quit/EOF 退出——尾段区废除（journal 尾段独立区
+ *  摘除·双区复显+历史信 [新] 误标实锚根除·CLI join 单命令面照役另行消费）。 */
 export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<MeetingCliResult> {
   const pollMs = resolvePollMs();
   const out = (s: string): void => { process.stdout.write(`${s}\n`); };
 
-  // ①历史面：journal 尾段先吐（入会即恢复缺省内建）
-  const tail = await fetchJournalTail(deps);
-  out(tail.text);
-
-  // ②消息流面：首绘+轮询（seen diff 新到标注）·成员视图=在册名录优先（§1458 b 件·推导形降降级态）
+  // 合一区消息流面：首绘一次全量（=入会恢复历史面·§1512 尾段区废除）+轮询 append-only 增量
+  // （seen diff 新到标注·0.9.10 形照役）·成员视图=在册名录优先（§1458 b 件·推导形降降级态）
   // §1489 件②：alias/knownSeats 运行时缓存（members 端点真源覆盖缺省表·零硬编码——输入三态解析消费）
   // §1501：成员变更 diff（上拍 seat 集 vs 本拍→流内系统行+状态条翻新——IA §二三处同源一拍）
   let aliasMap = new Map(DEFAULT_ALIAS_MAP);
@@ -179,7 +178,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         const memberView = rm.exitCode === 0 && rm.rows
           ? renderRoster(rm.rows)
           : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
-        out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, seen)}\n${memberView}`);
+        // 首绘=历史恢复面零 [新]（§1512 seen 全局单集——全量入集后增量只对真新到信）
+        out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows)}\n${memberView}`);
       } else {
         const increment = renderNewRows(viewRows, seen);
         if (increment) out(increment);   // 空新到=零打印（旧屏零触）
