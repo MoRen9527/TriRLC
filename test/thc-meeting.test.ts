@@ -117,7 +117,7 @@ test('MT-H1 收件 mock：POST /v1/council/messages·双头鉴权+body 面+ok→
   const deps: MeetingCliDeps = { fetchFn, baseUrl: 'http://127.0.0.1:8708', token: 'test-token-xxxx', fromSeat: 'ceo' };
   const r = await runMeetingAction({ action: 'send', title: 'T1 手测案', objective: 'CEO cli 交互', type: '流转', toSeat: 'm-cos', tophigh: false }, deps);
   assert.equal(r.exitCode, 0);
-  assert.match(r.output, /已发送→m-cos·流转·pending·\d\d:\d\d·#CV-x/, '§1426 回执=一行卡片视图');
+  assert.match(r.output, /已发送→m-cos·流转·\d\d:\d\d·#CV-x/, '§1426 回执=一行卡片视图');
   assert.doesNotMatch(r.output, /"state"/, 'debug off（缺省）raw JSON 零进用户面');
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.url, 'http://127.0.0.1:8708/v1/council/messages');
@@ -315,7 +315,7 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→PO
   );
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /最高会议 journal/);
-  assert.match(r.output, /已发送→m-cos·流转·pending/, '§1426 回执视图化照守');
+  assert.match(r.output, /已发送→m-cos·流转/, '§1426 回执视图化照守');
   assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[\d\dmm-cos\x1b\[0m\x1b\[90m→m-fsd·\d\d:\d\d/, '§1476 ● 形尾段（§1504 聊天流形发言人行 per-seat 色染）');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
   assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
@@ -402,7 +402,7 @@ test('MT-H4 debug 开关（§1426）：缺省 off raw 零进用户面·显式/en
   // 缺省 off：一行卡片零 raw
   const off = await runMeetingAction({ action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' }, mk());
   assert.equal(off.exitCode, 0);
-  assert.match(off.output, /已发送→m-cos·流转·pending·\d\d:\d\d·#CV-d/);
+  assert.match(off.output, /已发送→m-cos·流转·\d\d:\d\d·#CV-d/);
   assert.doesNotMatch(off.output, /raw（debug）/);
   // deps 显式开（恒覆盖）：raw 附
   const on = await runMeetingAction({ action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' }, { ...mk(), debug: true });
@@ -515,4 +515,23 @@ test('MT-SJ2 seatColor 出口形（§1504 件三·renderMessages 发言人行 pe
   ];
   const rendered = renderMessages(rows);
   assert.ok(rendered.includes(`${seatColor('m-cos')}m-cos\x1b[0m\x1b[90m→ceo·`), '发言人行 from=per-seat 色染（稳定映射出口·includes 子串零 regex 拼炸）');
+});
+
+// ── 0.9.12 双行回显修随铸（doc 透传链+回显简裁）──
+
+test('MT-SE1 send 回显 doc 承载+简裁形（0.9.12·双行回显根因修）', async () => {
+  const fetchFn = (async (url: unknown, init?: { method?: string }) => {
+    if (String(url).includes('/v1/council/messages') && init?.method === 'POST') {
+      return { ok: true, status: 200, json: async () => ({ ok: true, message: { msg_id: 'CV-s1', to_seat: 'room', kind: 'chat', state: 'pending', created_at: '2026-12-29T13:00:00Z' } }) } as unknown as Response;
+    }
+    throw new Error('unexpected call');
+  }) as unknown as typeof fetch;
+  const r = await runMeetingAction({ action: 'send', title: 'x', type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
+  assert.equal(r.exitCode, 0);
+  // doc 透传链（0.9.12 实锚：viewOf 视图包装曾丢 doc 承载→TUI 预 seen 取值链断→下拍 server 行照追加=双行根因）
+  const mid = (r.doc?.message as Record<string, unknown> | undefined)?.msg_id;
+  assert.equal(mid, 'CV-s1', 'doc 透传链通（TUI 预 seen 取值面·mid 非 undefined）');
+  // 回显行简裁（去状态徽记·状态真相=下拍 server 卡片行·append-only 自洽零就地升级）
+  assert.ok(!r.output.includes('pending'), '回显行零状态徽记（简裁形）');
+  assert.match(r.output, /已发送→room·chat·\d\d:\d\d·#CV-s1/, '回显单行形（to·kind·HH:MM·#id）');
 });

@@ -302,17 +302,17 @@ function debugOn(deps: MeetingCliDeps): boolean {
   return v === '1' || v === 'true' || v === 'on';
 }
 
-/** 失败响应视图（exit 2 拒行·exit 3 照役 unreachable 文本）+debug 附 raw。 */
+/** 失败响应视图（exit 2 拒行·exit 3 照役 unreachable 文本）+debug 附 raw·doc 透传（0.9.12 实锚修——视图包装曾丢 doc→TUI 预 seen 链断=双行根因）。 */
 function viewOfFailure(deps: MeetingCliDeps, r: MeetingCliResult): MeetingCliResult {
   if (r.exitCode === 3 || !r.doc) return { exitCode: r.exitCode, output: r.output };
   const err = String((r.doc as Record<string, unknown>).error ?? (r.doc as Record<string, unknown>).reason ?? 'rejected');
   const line = `拒（${err}）`;
-  return { exitCode: r.exitCode, output: debugOn(deps) ? `${line}\n── raw（debug）──\n${r.output}` : line };
+  return { exitCode: r.exitCode, output: debugOn(deps) ? `${line}\n── raw（debug）──\n${r.output}` : line, doc: r.doc };
 }
 
-/** 成功响应视图包装（一行卡片/视图+debug 开关附 raw·缺省 raw 零进用户面）。 */
+/** 成功响应视图包装（一行卡片/视图+debug 开关附 raw·缺省 raw 零进用户面·doc 透传照守——0.9.12 实锚修）。 */
 function viewOf(deps: MeetingCliDeps, r: MeetingCliResult, line: string): MeetingCliResult {
-  return { exitCode: r.exitCode, output: debugOn(deps) ? `${line}\n── raw（debug）──\n${r.output}` : line };
+  return { exitCode: r.exitCode, output: debugOn(deps) ? `${line}\n── raw（debug）──\n${r.output}` : line, doc: r.doc };
 }
 
 export interface MeetingCliDeps {
@@ -477,7 +477,7 @@ async function dispatchAction(action: MeetingAction, deps: MeetingCliDeps): Prom
     });
     if (r.exitCode !== 0) return viewOfFailure(deps, r);
     const m = (r.doc?.message ?? {}) as MessageRow;
-    return viewOf(deps, r, `已发送→${String(m.to_seat ?? action.toSeat)}·${String(m.kind ?? action.type)}·${String(m.state ?? 'pending')}·${hhmm(m.created_at)}·#${String(m.msg_id ?? '?')}`);
+    return viewOf(deps, r, `已发送→${String(m.to_seat ?? action.toSeat)}·${String(m.kind ?? action.type)}·${hhmm(m.created_at)}·#${String(m.msg_id ?? '?')}`);
   }
   if (action.action === 'list') {
     const q = new URLSearchParams();
