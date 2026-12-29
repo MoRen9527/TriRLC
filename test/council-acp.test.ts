@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpClient, parseSeatBinding } from '../src/council-acp/acp-client.js';
-import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig } from '../src/council-acp/daemon.js';
+import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames } from '../src/council-acp/daemon.js';
 
 // ── CA-A 连接态机族 ──
 
@@ -159,4 +159,38 @@ test('CA-C3 resolveCouncilAcpConfig 兜底三律', () => {
   assert.equal(illegal.pollMs, 5000, '非法落缺省');
   const low = resolveCouncilAcpConfig({ TCOS_COUNCIL_ACP_POLL_MS: '100' } as unknown as NodeJS.ProcessEnv);
   assert.equal(low.pollMs, 5000, '低于下限 1s 落缺省（防打爆）');
+});
+
+// ── 0.9.13 件一随铸（knownSeats 注入·563b 销证）──
+
+test('CA-D1 parseCallerSeatNames：JSON 键名面+非法降级+缺省零（值面零消费）', () => {
+  const m = parseCallerSeatNames('{"ceo":"tk1","m-cos":"tk2","m-cto":""}');
+  assert.deepEqual([...m].sort(), ['ceo', 'm-cos'], '键名集（空值键零入·值面零消费零出）');
+  assert.equal(parseCallerSeatNames(undefined).size, 0, '缺省零');
+  assert.equal(parseCallerSeatNames('not-json').size, 0, '非法 JSON 降级零炸');
+});
+
+test('CA-D2 TOS 席名信喂入销证案（563b 根因销）+r-duty 系回归', async () => {
+  // m-cos（TOS 席名·caller 键名面）room 信→喂入 ✓（knownSeats 简形缺席名曾零入=零应答根因）
+  const calls: { method?: string; body?: string }[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: string }) => {
+    calls.push({ method: init?.method, body: init?.body });
+    if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: [
+      { msg_id: 't1', from_seat: 'm-cos', to_seat: 'room', kind: 'chat', subject: 'TOS 席名房聊信' },
+      { msg_id: 't2', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: 'ceo 房聊（r-duty 系回归·名录正形席）' },
+    ] }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const { client, prompts } = mkMockClient(['应答甲', '应答乙']);
+  const cfg = resolveCouncilAcpConfig({ TCOS_CALLER_TOKENS: '{"ceo":"tk-a","m-cos":"tk-b"}' } as unknown as NodeJS.ProcessEnv);
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const r = await runCouncilPollOnce(cfg, client, new Set(), { fetchFn });
+  assert.deepEqual(r, { polled: 2, fed: 2, replied: 2 }, 'TOS 席名信（m-cos）+名录正形席信（ceo）双双喂入（563b 销证）');
+  assert.ok(prompts.some((p) => p.subject === 'TOS 席名房聊信'), 'm-cos 信在喂面（零应答根因销证）');
+  assert.ok(prompts.some((p) => p.subject === 'ceo 房聊（r-duty 系回归·名录正形席）'), 'r-duty 系回归（正形席照通）');
+  // 非键名非名录席仍零入（准入照守不松）
+  const cfg2 = { ...cfg, callerSeatNames: new Set(['ceo']) };   // 键名面缩形
+  const c2 = mkMockClient(['不该喂']);
+  const r2 = await runCouncilPollOnce(cfg2, c2.client, new Set(), { fetchFn: (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: [{ msg_id: 't3', from_seat: 'm-unknown', to_seat: 'room', kind: 'chat', subject: '未知席信' }] }) })) as unknown as typeof fetch });
+  assert.equal(r2.fed, 0, '非键名非名录席零入（准入照守）');
 });

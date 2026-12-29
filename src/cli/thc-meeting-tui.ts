@@ -163,7 +163,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       aliasMap = new Map((rm.rows ?? []).flatMap((m) => (Array.isArray(m.alias) ? (m.alias as string[]).map((a) => [a, String(m.seat)] as const) : [])));
       knownSeats = new Set((rm.rows ?? []).map((m) => String(m.seat)));
       const changes = memberChangeLines(prevSeats, rm.rows);   // 首拍 prevSeats 空=全量「加入」候选——memberInit 拦零报
-      if (memberInit) for (const line of changes) out(`${C_GRAY}${line}${C_RESET}`);
+      if (memberInit && changes.length) { for (const line of changes) out(`${C_GRAY}${line}${C_RESET}`); rl.prompt(); }   // 0.9.13 件三：追加点 ❯ 重绘（out 覆写 prompt 后零重绘=输入面断流实锚修）
       prevSeats.clear();                                       // 每拍无条件更新（次拍起 diff=真增量）
       for (const row of rm.rows) prevSeats.add(String(row.seat));
       memberInit = true;
@@ -182,7 +182,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows)}\n${memberView}`);
       } else {
         const increment = renderNewRows(viewRows, seen);
-        if (increment) out(increment);   // 空新到=零打印（旧屏零触）
+        if (increment) { out(increment); rl.prompt(); }   // 0.9.13 件三：追加点 ❯ 重绘（输入面不断流·CEO 复测锚）
       }
       for (const row of viewRows) { const k = keyOf(row); if (k) seen.add(k); }
       firstDraw = false;

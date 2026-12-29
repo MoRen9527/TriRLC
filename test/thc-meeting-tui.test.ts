@@ -320,3 +320,13 @@ test('TT-D3 pollMembers 名录端点：GET members+rows 透传+降级态', async
   assert.equal(rf.exitCode, 3);
   assert.match(rf.output, /members 拉取失败/);
 });
+
+// ── 0.9.13 件三随铸（❯ 提示符重绘修·输入阻断级——CEO 手测观察③）──
+
+test('TT-H1 追加点 ❯ 重绘源级断言（0.9.13 件三·draw 增量/变更两 out 点后 rl.prompt() 在）', () => {
+  // 源级断言（readline 域白盒弱——照 TT-G2 扫描形）：draw() 两追加点（成员变更行/增量块）后 rl.prompt() 调用在
+  const tuiSrc = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  const drawSeg = tuiSrc.slice(tuiSrc.indexOf('const draw = async'), tuiSrc.indexOf('const rl = createInterface'));
+  assert.ok(/if \(increment\) \{ out\(increment\); rl\.prompt\(\); \}/.test(drawSeg), '增量追加点后 rl.prompt() 重绘（❯ 消失实锚修·输入面不断流）');
+  assert.ok(/for \(const line of changes\) out\(`\$\{C_GRAY\}\$\{line\}\$\{C_RESET\}`\); rl\.prompt\(\); \}/.test(drawSeg), '成员变更追加点后 rl.prompt() 重绘（同形）');
+});

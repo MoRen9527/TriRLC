@@ -9,6 +9,7 @@
 // 守护生命周期：断线重连+指数退避（兜底三律 env 配置化·零码内硬编码）。
 // 测试面：runCouncilPollOnce 单拍纯函数族（轮询/滤/喂/回收四段注入缝）——白盒三族照 §1530。
 import { AcpClient, parseSeatBinding, type FeedMessage } from './acp-client.js';
+import { DEFAULT_KNOWN_SEATS } from '../cli/thc-meeting.js';
 
 /** 守护配置（env 形·零硬编码照守——缺省保守小值·显式恒覆盖·非法落缺省）。 */
 export interface CouncilAcpConfig {
@@ -30,6 +31,21 @@ export interface CouncilAcpConfig {
   pollMs: number;
   /** 重连退避基值 ms（缺省 2000·指数倍增封顶 60s）。 */
   retryMs: number;
+  /** caller 键名面（TCOS_CALLER_TOKENS JSON env 键名集——席名白名单扩面·token 值面零消费零进 log D-46 照守）。 */
+  callerSeatNames: Set<string>;
+}
+
+/** caller 键名面解析（TCOS_CALLER_TOKENS JSON 形 keys()——0.9.13 件一·563b 零应答根因销证：
+ *  knownSeats 白名单简形缺 TOS 席名（m-cos 等）→席信零入喂面→零应答——键名面注入销证。
+ *  值面零消费零进 log（D-46）·非法 JSON 零炸降级（缺省名录兜底照守）。 */
+export function parseCallerSeatNames(raw: string | undefined): Set<string> {
+  if (!raw) return new Set();
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    return new Set(Object.keys(obj).filter((k) => typeof obj[k] === 'string' && (obj[k] as string).length > 0));
+  } catch {
+    return new Set();
+  }
 }
 
 /** env 解析（兜底三律形）。 */
@@ -46,6 +62,7 @@ export function resolveCouncilAcpConfig(env: NodeJS.ProcessEnv = process.env): C
     dshCwd: env.TCOS_COUNCIL_ACP_DSH_CWD ?? '',
     pollMs: Number.isFinite(pollRaw) && pollRaw >= 1000 ? pollRaw : 5000,
     retryMs: Number.isFinite(retryRaw) && retryRaw >= 500 ? retryRaw : 2000,
+    callerSeatNames: parseCallerSeatNames(env.TCOS_CALLER_TOKENS),
   };
 }
 
@@ -99,9 +116,10 @@ export async function runCouncilPollOnce(
   } catch (e) {
     return { polled: 0, fed: 0, replied: 0, error: `council unreachable (${e instanceof Error ? e.name : 'Error'})` };
   }
-  // 名录=knownSeats 简形（room+council 缺省名录正形 ceo+绑定席——0.9.6 缺省名录三席同形·
-  // 名录真源=council-members.json·守护面=缺省正形+绑定 keys·名录端点注入窗候 CPO）
-  const knownSeats = new Set<string>(['room', 'ceo', cfg.callerSeat, ...cfg.seatBinding.keys()]);
+  // 名录=knownSeats 注入形（0.9.13 件一·563b 销证）：缺省名录正形（DEFAULT_KNOWN_SEATS 三席）
+  // +绑定席+caller 键名面（TCOS_CALLER_TOKENS 席名集——m-cos/m-cto 等 TOS 席名信通路·值面零消费）
+  // ——名录真源=council-members.json（缺省正形）·caller 键名面=写入面席名（authorized-seats 同形）
+  const knownSeats = new Set<string>(['room', ...DEFAULT_KNOWN_SEATS, cfg.callerSeat, ...cfg.seatBinding.keys(), ...cfg.callerSeatNames]);
   const view = filterFeedView(rows, cfg.feedSeat, knownSeats);
   const fresh = view.filter((r) => {
     const id = String(r.msg_id ?? r.id ?? '');
