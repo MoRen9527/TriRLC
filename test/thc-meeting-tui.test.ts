@@ -11,7 +11,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { seatColor, C_WHITE } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
   assert.match(renderMessages([]), /消息流空·0 条/);
@@ -20,44 +21,56 @@ test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读�
     { id: 'm-2', state: 'ruling_done', kind: '流转', from_seat: 'ceo', to_seat: 'm-coo', subject: '派工', created_at: '2026-12-29T11:00:00+08:00' },
   ];
   const all = renderMessages(rows);
-  // 发言人行：● 色（pending 黄/推进绿）+ kind 灰注段+from→to·HH:MM 灰段（零 seen=零 [新]）
-  assert.match(all, /\x1b\[32m●\x1b\[0m \x1b\[90m流转 \x1b\[0m\x1b\[90mceo→m-coo·\d\d:\d\d\x1b\[0m\n  派工/, '发言人行→正文行三层线性（推进绿 ●）');
-  assert.match(all, /\x1b\[33m●\x1b\[0m \x1b\[90m派单 \x1b\[0m\x1b\[90mm-cos→ceo·\d\d:\d\d/, 'pending 黄 ●');
+  // 发言人行（§1504 件三）：● 色（state 语义照守）+kind 灰注+from per-seat 色染+→to·HH:MM 灰
+  // （per-seat 色染段=真 ANSI 拼接——includes 子串断言零 regex 转义拼炸）
+  assert.ok(all.includes(`\x1b[32m●\x1b[0m \x1b[90m流转 \x1b[0m${seatColor('ceo')}ceo\x1b[0m\x1b[90m→m-coo·`), '发言人行→正文行三层线性（推进绿 ●+per-seat 色染）');
+  assert.ok(all.includes(`\x1b[33m●\x1b[0m \x1b[90m派单 \x1b[0m${seatColor('m-cos')}m-cos\x1b[0m\x1b[90m→ceo·`), 'pending 黄 ●+per-seat 色染');
   assert.ok(!all.includes('[新]'), '零 seen 调用零 [新] 标注');
-  // 正文行：subject 主体+元数据灰注（#id·state）
-  assert.match(all, /^  急件 \x1b\[90m#m-1·pending\x1b\[0m$/m, '正文行缩进+元数据灰注');
+  // 正文行：subject 主色（§1504 件三 CC text white）+元数据灰注
+  assert.equal(renderMessages([{ id: 'm-1', state: 'pending', kind: '派单', from_seat: 'm-cos', to_seat: 'ceo', subject: '急件', created_at: '2026-12-29T10:00:00+08:00' }]).includes(`  ${C_WHITE}急件\x1b[0m \x1b[90m#m-1·pending\x1b[0m`), true, '正文行主色 white+元数据灰注');
   // seen diff：新到 [新]·已见零标注
   const seen = new Set(['m-1']);
   const diffed = renderMessages(rows, seen);
-  assert.ok(!diffed.split('\n').some((l) => l.includes('m-cos→ceo') && l.includes('[新]')), '已见 m-1 发言人行零 [新]');
-  assert.ok(diffed.split('\n').some((l) => l.includes('ceo→m-coo') && l.includes('[新]')), '新到 m-2 发言人行 [新]');
-  assert.match(diffed, /派工 \x1b\[90m#m-2·ruling_done\x1b\[0m/, '正文行元数据照显');
+  assert.ok(!diffed.split('\n').some((l) => l.includes('→ceo·') && l.includes('[新]')), '已见 m-1 发言人行零 [新]');
+  assert.ok(diffed.split('\n').some((l) => l.includes('→m-coo·') && l.includes('[新]')), '新到 m-2 发言人行 [新]');
+  assert.match(diffed, /\x1b\[37m派工\x1b\[0m \x1b\[90m#m-2·ruling_done\x1b\[0m/, '正文行元数据照显（主色+灰注夹层）');
 });
 
-test('TT-A1b chat kind 词面摘除+body 续行 dim', () => {
+test('TT-A1b chat kind 词面摘除+body 续行 dim+信间空行节奏（§1504 件三）', () => {
   const rows = [
     { id: 'm-3', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '房聊发言', body: '正文续行内容', created_at: '2026-12-29T10:30:00+08:00' },
   ];
   const all = renderMessages(rows);
   assert.ok(!all.includes('chat '), 'kind=chat 词面零出（聊天流主体冗余摘除）');
-  assert.match(all, /ceo→room·\d\d:\d\d/, 'chat 信发言人行照显');
+  assert.ok(all.includes(`${seatColor('ceo')}ceo\x1b[0m\x1b[90m→room·`), 'chat 信发言人行照显（per-seat 色染）');
   assert.match(all, /\n  \x1b\[2m正文续行内容\x1b\[0m/, 'body 续行 dim 缩进');
+  // 信间空行节奏（两活跃信间 \n\n·CC 排版）
+  const two = renderMessages([
+    { id: 'a', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: 's1', created_at: '2026-12-29T10:00:00+08:00' },
+    { id: 'b', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: 's2', created_at: '2026-12-29T10:05:00+08:00' },
+  ]);
+  assert.ok(two.includes('\n\n'), '信间空行分隔（排版节奏）');
 });
 
-test('TT-A2 老信分层不混排（§1501 令①·24h 界照 §1476 journal 形）：活跃段/往期段显式分隔', () => {
+test('TT-A2 老信分层不混排（§1504 件二改铸=自然日界）：今日活跃/昨日及更早往期折叠计数', () => {
   const now = Date.parse('2026-12-29T12:00:00+08:00');
   const rows = [
-    { id: 'm-old', state: 'closed', kind: '流转', from_seat: 'm-cos', to_seat: 'ceo', subject: '昨日老信', created_at: '2026-12-28T10:00:00+08:00' },  // 26h 前→往期
-    { id: 'm-new', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '今日新信', created_at: '2026-12-29T11:30:00+08:00' },  // 0.5h 前→活跃
+    { id: 'm-old', state: 'closed', kind: '流转', from_seat: 'm-cos', to_seat: 'ceo', subject: '昨日老信', created_at: '2026-12-28T10:00:00+08:00' },  // 昨日→往期
+    { id: 'm-new', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '今日新信', created_at: '2026-12-29T11:30:00+08:00' },  // 今日→活跃
   ];
   const all = renderMessages(rows, undefined, now);
   const pastIdx = all.indexOf('── 往期');
   const newIdx = all.indexOf('今日新信');
   const oldIdx = all.indexOf('昨日老信');
-  assert.ok(pastIdx >= 0, '往期段分隔头在（`── 往期 ──` dim 形）');
+  assert.ok(pastIdx >= 0, '往期段分隔头在（`── 往期（昨日及更早·N 件）──` 计数形）');
   assert.ok(newIdx >= 0 && pastIdx >= 0 && oldIdx >= 0, '两信均在面');
-  assert.ok(newIdx < pastIdx && pastIdx < oldIdx, '活跃段在前·往期段在后·老信零混入活跃流（顺序断言）');
-  assert.match(all, /\x1b\[2m── 往期（24h 前·老信分层不混排）──\x1b\[0m/, '分隔头 dim token');
+  assert.ok(newIdx < pastIdx && pastIdx < oldIdx, '今日活跃段在前·往期段折叠置底·老信零混入活跃流（顺序断言）');
+  assert.match(all, /\x1b\[2m── 往期（昨日及更早·1 件）──\x1b\[0m/, '折叠计数形段头 dim token（N 件=1）');
+  // 跨日界判据语义差实锚（问②）：昨日 22:0x 信（<24h 窗但跨日历日）=往期段（§1501 24h 界下曾误活跃段）
+  const lateNight = renderMessages([
+    { id: 'm-ln', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '昨夜 22 点信', created_at: '2026-12-28T22:00:00+08:00' },
+  ], undefined, now);
+  assert.match(lateNight, /── 往期（昨日及更早·1 件）──/, '昨日 22:0x 信入往期段（14h<24h 但跨日历日·CEO 直觉「昨天的=老」对齐）');
   // 纯活跃面零往期头
   const fresh = renderMessages([{ id: 'm-n', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '今信', created_at: '2026-12-29T11:00:00+08:00' }], undefined, now);
   assert.ok(!fresh.includes('往期'), '纯活跃面零往期段头');
@@ -97,6 +110,33 @@ test('TT-B2 推导降级形（members 拉败兜底）：room 摘除+降级标注
   const line = renderMembers(rows);
   assert.match(line, /成员（消息流推导降级）: ceo● m-coo● m-cos●/, 'room 摘除（广播目标非席位）+去重排序');
   assert.match(renderMembers([]), /成员面空/);
+});
+
+test('TT-E1 群聊语义视图滤面（§1504 件一·三并在/信件信出）', () => {
+  const rows = [
+    { id: 'r1', from_seat: 'm-cos', to_seat: 'room', subject: 'room 广播' },
+    { id: 'r2', from_seat: 'm-cto', to_seat: 'ceo', subject: '发给我的信' },
+    { id: 'r3', from_seat: 'ceo', to_seat: 'm-coo', subject: '我发的信' },
+    { id: 'r4', from_seat: 'm-cos', to_seat: 'm-cto', subject: '他席间信件信' },
+  ];
+  const view = filterGroupView(rows, 'ceo');
+  assert.deepEqual(view.map((r) => r.id), ['r1', 'r2', 'r3'], 'room 在+caller 收信在+caller 发信在·他席信件信出（群聊语义三并）');
+  // caller 非 ceo 形（fromSeat 注入照守）
+  const viewCos = filterGroupView(rows, 'm-cos');
+  assert.deepEqual(viewCos.map((r) => r.id), ['r1', 'r4'], 'caller=m-cos：room 在+我发的在·发给他席信件信仍出（caller 参数化零硬编码）');
+  assert.deepEqual(filterGroupView([], 'ceo'), [], '空面透传');
+});
+
+test('TT-E2 per-seat 色稳定映射（§1504 件三·djb2 零硬编码）', () => {
+  const c1 = seatColor('ceo');
+  assert.equal(seatColor('ceo'), c1, '同 seat 恒同色（稳定映射）');
+  assert.ok(c1.startsWith('\x1b['), '值域=ANSI 色码（pool 内取值）');
+  assert.equal(seatColor(undefined), seatColor(''), '空安全（undefined/空串同色零炸）');
+  // 零硬编码语义映射：本文件零 seat 名字面→色直配（SEAT_COLOR_POOL=纯色族表·映射=djb2 散取模）
+  // 分散性抽勘（六色池多 seat 不全同色——非全恒等映射）
+  const seats = ['ceo', 'c-duty-cos', 'c-duty-coo', 'm-cto', 'm-fsd', 'm-cos', 'm-coo', 'sde'];
+  const distinct = new Set(seats.map((s) => seatColor(s)));
+  assert.ok(distinct.size >= 3, '色分实际分散（≥3 色·非退化为单色恒映射）');
 });
 
 test('TT-C1 斜杠治理占位（§1501 ④门判据·/add /kick /leave 词面教学回零进广播）', () => {

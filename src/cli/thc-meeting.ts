@@ -230,13 +230,14 @@ export function isSmokeTitle(title: unknown): boolean {
 /** 消息流视图基元（§1501 呈现层重铸=CC 聊天流惯例线性文本流——三层线性：发言人行/正文行/系统行
  *  混排·零卡片零盒子零表格（IA 对表卷 c73d7f44d 四栏对号）——● 状态行流形 §1476 色语义照守
  *  （pending 黄/推进态绿）·[新]=seen diff·到达≠已读·smoke 标题滤 0.9.5 照守。
- *  老信分层不混排（§1501 令①·照 §1476 journal 24h 界形）：created_at ≥24h 前=往期段
- *  `── 往期 ──` dim 分隔·活跃段老信零混入（白盒 RM-2 断言）。kind=chat（房间聊天流主体）
- *  词面摘除（冗余机制面）·非 chat kind 灰注保留（派单/验锚等辨识）。 */
+ *  老信分层不混排（§1504 件二改铸=自然日界——CEO 直觉「昨天的=老」语义对齐；原 §1501 24h 窗
+ *  随改）：created_at 非今日=往期段折叠置底 `── 往期（昨日及更早·N 件）──` 计数形·今日=活跃段
+ *  （无时戳信=活跃面零误判照守）。kind=chat 词面摘除照守。
+ *  §1504 件三质感全链：发言人 per-seat 色分（seatColor 稳定映射零硬编码）/正文主色 white/
+ *  dim 元数据全链/信间空行排版节奏（CC 对表）。 */
 export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: number = Date.now()): string {
   const live = rows.filter((r) => !isSmokeTitle(r.subject));
   if (!live.length) return '（消息流空·0 条）';
-  const dayMs = 24 * 3600 * 1000;
   const renderOne = (r: MessageRow): string => {
     const id = String(r.msg_id ?? r.id ?? '?');
     const state = String(r.state ?? 'pending');
@@ -244,24 +245,28 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
     const fresh = seen && !seen.has(id) ? ' [新]' : '';
     const dot = state === 'pending' ? `${C_YELLOW}●${C_RESET}` : `${C_GREEN}●${C_RESET}`;
     const kindFace = kind && kind !== 'chat' ? `${C_GRAY}${kind} ${C_RESET}` : '';
-    // 发言人行：● from→to HH:MM（+非 chat kind 灰注）+ [新]
-    const head = `${dot} ${kindFace}${C_GRAY}${String(r.from_seat ?? '?')}→${String(r.to_seat ?? '?')}·${hhmm(r.created_at)}${C_RESET}${fresh}`;
-    // 正文行：subject 主体+元数据灰注（#id·state——裁决引用位·次要面）
-    const bodyLine = `  ${String(r.subject ?? '')} ${C_GRAY}#${id}·${state}${C_RESET}`;
+    // 发言人行：● from（per-seat 色染·reset 夹层照现役惯例）→to·HH:MM（结构灰）+ [新]
+    const from = String(r.from_seat ?? '?');
+    const head = `${dot} ${kindFace}${seatColor(from)}${from}${C_RESET}${C_GRAY}→${String(r.to_seat ?? '?')}·${hhmm(r.created_at)}${C_RESET}${fresh}`;
+    // 正文行：subject 主色（CC text white）+元数据灰注（#id·state——裁决引用位·次要面）
+    const bodyLine = `  ${C_WHITE}${String(r.subject ?? '')}${C_RESET} ${C_GRAY}#${id}·${state}${C_RESET}`;
     // body 续行（dim 缩进·若有）
     const detail = r.body ? `\n  ${C_DIM}${String(r.body)}${C_RESET}` : '';
     return `${head}\n${bodyLine}${detail}`;
   };
+  // 件二自然日界分层（本地日历日·今日=活跃/昨日及更早=往期折叠计数·无时戳信=活跃面零误判照守）
+  const nowDay = new Date(now).toDateString();
   const active: string[] = [];
   const past: string[] = [];
   for (const r of live) {
     const t = Date.parse(String(r.created_at ?? ''));
-    (Number.isFinite(t) && now - t >= dayMs ? past : active).push(renderOne(r));
+    const isToday = Number.isFinite(t) ? new Date(t).toDateString() === nowDay : true;
+    (isToday ? active : past).push(renderOne(r));
   }
   const parts: string[] = [];
-  if (active.length) parts.push(active.join('\n'));
-  if (past.length) parts.push(`${C_DIM}── 往期（24h 前·老信分层不混排）──${C_RESET}\n${past.join('\n')}`);
-  return parts.join('\n');
+  if (active.length) parts.push(active.join('\n\n'));
+  if (past.length) parts.push(`${C_DIM}── 往期（昨日及更早·${past.length} 件）──${C_RESET}\n${past.join('\n\n')}`);
+  return parts.join('\n\n');
 }
 
 /** HH:MM 渲染（created_at ISO→本地时；无值/非法=本地 now/--:--）。 */
@@ -343,15 +348,31 @@ async function callTos(deps: MeetingCliDeps, method: string, path: string, body?
 /** journal 尾段缺省边界（§1405 令②·tail 20 默认·语义边界候 CPO 定技术默认形）。 */
 export const MEETING_JOURNAL_TAIL_DEFAULT = 20;
 
-// ── CC-compatible ANSI token（§1476 渲染 UX 重做·§1501 theme 单源收敛——风格基准=r-ink-tui
-// theme.ts token 对表映射（warning=yellow/success=green/error=red/info=cyan/dimText=gray），
-// 零依赖 ANSI 直出·本件=唯一 ANSI 字面定义位（TUI 面一律 import 消费——零第二色源·门判据①）──
+// ── CC-compatible ANSI token（§1476 渲染 UX 重做·§1501 theme 单源收敛·§1504 件三色族扩——
+// 风格基准=r-ink-tui theme.ts token 对表映射（warning=yellow/success=green/error=red/
+// info=cyan/dimText=gray/text=white），零依赖 ANSI 直出·本件=唯一 ANSI 字面定义位
+// （TUI 面一律 import 消费——零第二色源·门判据①）──
 export const C_YELLOW = '\x1b[33m';   // ● pending/运行态（CC toolUse token）
 export const C_GREEN = '\x1b[32m';    // ● done/推进态（CC toolUseDone）
 export const C_RED = '\x1b[31m';      // ● error（CC toolUseError）
 export const C_DIM = '\x1b[2m';       // 往期/候命 dim（CC dimText）
 export const C_GRAY = '\x1b[90m';     // 次要文本（CC secondaryText）
+export const C_CYAN = '\x1b[36m';     // per-seat 色分族（§1504 件三·CC info 位扩展）
+export const C_BLUE = '\x1b[34m';     // per-seat 色分族（§1504 件三·ANSI 标准位）
+export const C_MAGENTA = '\x1b[35m';  // per-seat 色分族（§1504 件三·ANSI 标准位）
+export const C_WHITE = '\x1b[37m';    // 正文主色（CC text token·§1504 件三质感全链）
 export const C_RESET = '\x1b[0m';
+
+/** per-seat 色分池（§1504 件三·名录驱动零硬编码——色值照 r-ink-tui theme 对表位+ANSI 标准位扩展·六色循环）。 */
+export const SEAT_COLOR_POOL = [C_CYAN, C_GREEN, C_MAGENTA, C_YELLOW, C_BLUE, C_RED] as const;
+
+/** seat→色稳定映射（§1504 件三·djb2 稳定散取模——同 seat 恒同色·零 seat 名字面语义硬编码）。 */
+export function seatColor(seat: unknown): string {
+  const s = String(seat ?? '');
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = (((h << 5) + h + s.charCodeAt(i)) >>> 0);
+  return SEAT_COLOR_POOL[h % SEAT_COLOR_POOL.length]!;
+}
 
 /** journal 事件行（§1476 渲染 UX 重做·● 行流形——机制事件滤除返回 null：notify_leg 整型+failed 态+render_only 零出用户面·smoke kind 零出）。 */
 export function renderJournalEvent(row: MessageRow, msgCard?: MessageRow): string | null {
@@ -374,7 +395,7 @@ export function renderJournalEvent(row: MessageRow, msgCard?: MessageRow): strin
   return `· ${C_DIM}${event} ${msgId}·${ts}（未知型如实注）${C_RESET}`;
 }
 
-/** journal 尾段读形（§1476 渲染 UX 重做：● 行流+①msg_id 合并一行+②机制滤除+③时间分层 24h 界·方案 Z 两拍照守）。
+/** journal 尾段读形（§1476 渲染 UX 重做：● 行流+①msg_id 合并一行+②机制滤除+③时间分层（§1504 件二改铸=自然日界照 renderMessages 同判据）·方案 Z 两拍照守）。
  *  切片向（§1458 勘正形照守）：listLog=DESC 序（最新在前）取前 tail 条。 */
 export async function fetchJournalTail(
   deps: MeetingCliDeps,
@@ -397,11 +418,12 @@ export async function fetchJournalTail(
     if (mr.exitCode === 0 && Array.isArray(mr.doc?.messages)) {
       for (const m of mr.doc!.messages as MessageRow[]) byId.set(String(m.msg_id ?? m.id ?? ''), m);
     }
-    // ①msg_id 合并（同信多事件=单行·DESC 序首现=最新事件行）+②滤除+③时间分层（24h 界）
+    // ①msg_id 合并（同信多事件=单行·DESC 序首现=最新事件行）+②滤除+③时间分层（§1504 件二=自然日界·无时戳=活跃面照守）
     const seenIds = new Set<string>();
     const active: string[] = [];
     const past: string[] = [];
     const nowMs = Date.now();
+    const nowDay = new Date(nowMs).toDateString();
     for (const row of rows) {
       const mid = String(row.msg_id ?? '');
       if (mid && seenIds.has(mid)) continue;   // 同信已显（最新行）——合并
@@ -409,13 +431,14 @@ export async function fetchJournalTail(
       if (line === null || line === '') continue;   // 机制/smoke 滤除（含标题滤空串行·不占合并位——同信后续事件行仍可显）
       if (mid) seenIds.add(mid);
       const t = Date.parse(String(row.ts ?? ''));
-      (Number.isFinite(t) && nowMs - t >= 24 * 3600 * 1000 ? past : active).push(line);
+      const isToday = Number.isFinite(t) ? new Date(t).toDateString() === nowDay : true;
+      (isToday ? active : past).push(line);
     }
     const head = `${C_GRAY}── 最高会议 journal（最近 ${rows.length} 事件·● 活跃/往期分层·tail ${tail} 缺省边界）──${C_RESET}`;
     if (rows.length === 0) return { text: `${head}\n（journal 空·0 条）`, failed: false };
     const parts: string[] = [head];
     if (active.length) parts.push(active.join('\n'));
-    if (past.length) parts.push(`${C_DIM}── 往期 ──${C_RESET}\n${past.join('\n')}`);
+    if (past.length) parts.push(`${C_DIM}── 往期（昨日及更早·${past.length} 条）──${C_RESET}\n${past.join('\n')}`);
     if (!active.length && !past.length) parts.push('（用户面零事件——机制面滤除后）');
     return { text: parts.join('\n'), failed: false };
   } catch {

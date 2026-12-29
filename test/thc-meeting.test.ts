@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseThcArgs, THC_USAGE } from '../src/cli/thc-args.js';
-import { parseMeetingArgs, runMeetingAction, mapNaturalToAction, MEETING_USAGE, isSmokeTitle, renderMessages, type MeetingCliDeps } from '../src/cli/thc-meeting.js';
+import { parseMeetingArgs, runMeetingAction, mapNaturalToAction, MEETING_USAGE, isSmokeTitle, renderMessages, seatColor, type MeetingCliDeps } from '../src/cli/thc-meeting.js';
 
 // ── args 解析案族 ──
 
@@ -280,9 +280,9 @@ test('MT-J5 join 入会=journal 尾段渲染形（§1458 卡片/摘要混合·DE
   assert.match(r.output, /journal/);
   assert.match(r.output, /活跃\/往期分层/);                      // §1476 ③时间分层
   assert.match(r.output, /最近 5 事件/);
-  // 消息型=聊天流卡片（§1501 聊天流形·messages 回查命中·发言人行+正文行 subject 全文面）
-  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[90mm-cos→m-cto·\d\d:\d\d\x1b\[0m/, '聊天流发言人行（kind 灰注+from→to·HH:MM）');
-  assert.match(r.output, /\n  卡片化件 \x1b\[90m#CV-9·pending\x1b\[0m/, '聊天流正文行（subject 全文+元数据灰注）');
+  // 消息型=聊天流卡片（§1501 聊天流形·§1504 件三 per-seat 色染·发言人行+正文行 subject 全文面）
+  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[\d\dmm-cos\x1b\[0m\x1b\[90m→m-cto·\d\d:\d\d\x1b\[0m/, '聊天流发言人行（kind 灰注+per-seat 色染+from→to·HH:MM）');
+  assert.match(r.output, /\n  \x1b\[37m卡片化件\x1b\[0m \x1b\[90m#CV-9·pending\x1b\[0m/, '聊天流正文行（subject 主色+元数据灰注）');
   // 非消息型=● 摘要族（推进态绿）
   assert.match(r.output, /● .*已裁 CV-8→approve·\d\d:\d\d/);
   assert.match(r.output, /● .*CV-7 流转→closed·\d\d:\d\d/);
@@ -316,7 +316,7 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→PO
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /最高会议 journal/);
   assert.match(r.output, /已发送→m-cos·流转·pending/, '§1426 回执视图化照守');
-  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[90mm-cos→m-fsd·\d\d:\d\d/, '§1476 ● 形尾段（§1501 聊天流形发言人行）');
+  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[\d\dmm-cos\x1b\[0m\x1b\[90m→m-fsd·\d\d:\d\d/, '§1476 ● 形尾段（§1504 聊天流形发言人行 per-seat 色染）');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
   assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
   assert.match(calls[2]!, /^POST .*\/v1\/council\/messages$/);     // ③发信（继续交互）
@@ -486,4 +486,33 @@ test('MT-SM1 isSmokeTitle 纯函数+流面/尾段滤集成（kind 滤并存零�
   const r = await runMeetingAction({ action: 'join' }, { fetchFn, token: 't' });
   assert.equal(r.exitCode, 0);
   assert.doesNotMatch(r.output, /SMOKE TEST/, '尾段渲染链 smoke 标题零出（§1476 判②过渡形）');
+});
+
+// ── §1504 件二/件三随铸（自然日界 journal 面+seatColor 出口形）──
+
+test('MT-SJ1 journal 尾段日界分层（§1504 件二·自然日界照 renderMessages 同判据·计数形段头）', async () => {
+  const logRows = [
+    { event: 'receive', msg_id: 'CV-t', ts: '2026-12-29T02:00:00Z', detail_json: '{"from":"m-cos","to":"ceo","kind":"k"}' },   // 本地今日
+    { event: 'ruling', msg_id: 'CV-y', ts: '2026-12-28T01:30:00Z', detail_json: '{"decision":"approve"}' },                    // 本地昨日→往期
+    { event: 'advance:closed', msg_id: 'CV-z', ts: '2026-12-28T03:00:00Z', detail_json: '{}' },                                // 昨日→往期
+  ];
+  const fetchFn = (async (url: unknown) => {
+    const u = String(url);
+    if (u.includes('/v1/council/log')) return { ok: true, status: 200, json: async () => ({ ok: true, log: logRows }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: [] }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const r = await runMeetingAction({ action: 'join' }, { fetchFn, token: 't' });
+  assert.equal(r.exitCode, 0);
+  assert.match(r.output, /── 往期（昨日及更早·2 条）──/, 'journal 面计数形段头（事件行计「条」如实·昨日两事件行折叠置底）');
+  // 今日信活跃段在前·昨日往期段在后（不混排）
+  assert.ok(r.output.indexOf('receive') < 0 ? true : r.output.indexOf('CV-t') !== -1, '今日事件在面');
+  assert.ok(r.output.indexOf('CV-t') < r.output.indexOf('── 往期'), '今日段在前·往期段置底');
+});
+
+test('MT-SJ2 seatColor 出口形（§1504 件三·renderMessages 发言人行 per-seat 色染集成）', () => {
+  const rows = [
+    { msg_id: 'CV-1', state: 'pending', kind: 'k', from_seat: 'm-cos', to_seat: 'ceo', subject: 's', created_at: new Date().toISOString() },
+  ];
+  const rendered = renderMessages(rows);
+  assert.ok(rendered.includes(`${seatColor('m-cos')}m-cos\x1b[0m\x1b[90m→ceo·`), '发言人行 from=per-seat 色染（稳定映射出口·includes 子串零 regex 拼炸）');
 });
