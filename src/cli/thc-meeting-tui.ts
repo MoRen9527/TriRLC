@@ -11,7 +11,7 @@
 // 测试面：renderMessages/renderMembers/pollMessages/resolvePollMs 纯函数白盒；readline 循环壳=
 // 薄壳手测档（CEO 手测=验收主线照 T1 先例·UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
-import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { fetchJournalTail, runMeetingAction, mapNaturalToAction, renderMessages, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 // 视图基元自 thc-meeting 移居（§1426 防环）——re-export 保 tui 面消费路径兼容
 export { renderMessages };
@@ -103,6 +103,9 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   out(tail.text);
 
   // ②消息流面：首绘+轮询（seen diff 新到标注）·成员视图=在册名录优先（§1458 b 件·推导形降降级态）
+  // §1489 件②：alias/knownSeats 运行时缓存（members 端点真源覆盖缺省表·零硬编码——输入三态解析消费）
+  let aliasMap = new Map(DEFAULT_ALIAS_MAP);
+  let knownSeats = new Set(DEFAULT_KNOWN_SEATS);
   const seen = new Set<string>();
   let firstDraw = true;
   const draw = async (): Promise<void> => {
@@ -110,6 +113,10 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       pollMessages(deps),
       pollMembers(deps),
     ]);
+    if (rm.exitCode === 0 && rm.rows) {
+      aliasMap = new Map((rm.rows ?? []).flatMap((m) => (Array.isArray(m.alias) ? (m.alias as string[]).map((a) => [a, String(m.seat)] as const) : [])));
+      knownSeats = new Set((rm.rows ?? []).map((m) => String(m.seat)));
+    }
     if (r.exitCode === 0 && r.rows) {
       // §1426 键修：服务端行主键=msg_id（id=过渡兜底）——防自造键假读数
       const keyOf = (row: MessageRow): string => String(row.msg_id ?? row.id ?? '');
@@ -135,7 +142,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     if (t === '/quit' || t === '/q') { rl.close(); return; }
     if (t === '/list') { void draw().then(() => rl.prompt()); return; }
     if (!t) { rl.prompt(); return; }
-    const m = mapNaturalToAction(t);   // 双模一体：自然语发信+快捷动作映射（同一 journal 无第二事实源）
+    const m = mapNaturalToAction(t, aliasMap, knownSeats);   // §1489 三态（@alias 单发/裸词 room 广播/未知名教名册·运行时缓存零硬编码）
     if (!m.ok) out(`〔拒〕${m.reason}`);
     else {
       void runMeetingAction(m.action, deps).then((r) => out(r.output));

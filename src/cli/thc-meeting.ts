@@ -85,11 +85,21 @@ export const MEETING_JOIN_TEACHING_HINT = '未知会型 {arg}·正形=thc --meet
 // GET /v1/council/members（authorized-seats.json 真源·server 侧零第二事实源）·CLI 只做形状轻校+教学指向。
 const SEAT_SHAPE_RE = /^[a-z0-9][a-z0-9._-]{1,60}$/;
 
-/** @席名解析（MVP 单 @·@ 剥前缀+形状轻校·权威名录在服务端）。 */
-export function resolveAtSeat(raw: string): { ok: true; seat: string } | { ok: false; reason: string } {
+/** @席名解析（§1489 件②·alias 词汇表注入形零硬编码——aliasMap/knownSeats=名录运行时缓存·TUI 缺省=缺省名录正形随改）。 */
+export function resolveAtSeat(
+  raw: string,
+  aliasMap: Map<string, string> = DEFAULT_ALIAS_MAP,
+  knownSeats?: Set<string>,
+): { ok: true; seat: string; viaAlias?: string } | { ok: false; reason: string } {
   const seat = raw.startsWith('@') ? raw.slice(1) : raw;
+  const hit = aliasMap.get(seat);
+  if (hit) return { ok: true, seat: hit, viaAlias: seat };   // @alias 单发（alias 真源断言面）
+  // §1489 判据③：@未知名（形状合但名录无）=报错教名册
+  if (knownSeats && !knownSeats.has(seat)) {
+    return { ok: false, reason: `未知席位 ${raw}·在册名录：${[...knownSeats].sort().join(' · ')}（alias 词汇面=CPO 语义域·名录真源=GET /v1/council/members）` };
+  }
   if (SEAT_SHAPE_RE.test(seat)) return { ok: true, seat };
-  return { ok: false, reason: `席位形不合规 ${raw}·名录真源=GET /v1/council/members（authorized-seats.json·server 侧零第二事实源）` };
+  return { ok: false, reason: `席位形不合规 ${raw}·名录真源=GET /v1/council/members（council-members.json·server 侧零第二事实源）` };
 }
 
 export const MEETING_USAGE = [
@@ -140,9 +150,8 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
     else if (arg === '--to') {
       const v = value();
       if (v !== undefined) {
-        const at = resolveAtSeat(v);   // §1426 并入：@前缀剥+错名教学拒（单 @ MVP）
-        if (!at.ok) return at;
-        toSeat = at.seat;
+        // §1489：--to 显式旗=直传形（@剥前缀·权威校验在服务端收信面——名录拦收归 @ 自然语三态面）
+        toSeat = v.startsWith('@') ? v.slice(1) : v;
       }
     }
     else if (arg === '--body') body = value();
@@ -175,11 +184,14 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
   });
 
   if (title !== undefined) {
-    if (!type) type = '流转';   // 缺省 kind（kind:tophigh 标注走 --type tophigh·词面收编后 §1405 补令③）
+    // §1489 件②：缺省 'm-cos' 摘除（CTO 实锚 :182·裸词=进房广播 to='room'）——room 信 kind='chat' 强制（裁决链正交·③件）
+    const target = toSeat ?? 'room';
+    if (!type) type = target === 'room' ? 'chat' : '流转';
+    else if (target === 'room') type = 'chat';   // room 信 kind 恒 chat（零误入裁决语义面）
     return okWrap({
       action: 'send', title, ...(objective ? { objective } : {}),
       type: type!,
-      toSeat: toSeat ?? 'm-cos', ...(body ? { body } : {}),
+      toSeat: target, ...(body ? { body } : {}),
     });
   }
   if (list) {
@@ -454,10 +466,23 @@ export async function runMeetingAction(
 // ── REPL 极简对话形（尽力档候随·自然语→命令映射最小集） ──
 
 /** REPL 命令映射最小集（尽力档·§1426 并入 @席名 MVP 单 @：@<seat> <余文>=点名承办发信）。 */
-export function mapNaturalToAction(input: string): MeetingParseResult {
+/** 缺省 alias 词汇表（§1489 件②·照缺省名录正形随改——运行时 TUI=members 端点缓存覆盖·词汇面=CPO 语义域零硬编码语义）。 */
+export const DEFAULT_ALIAS_MAP = new Map<string, string>([
+  ['cos', 'c-duty-cos'],
+  ['coo', 'c-duty-coo'],
+]);
+/** 缺省在册席集（照缺省名录正形·运行时=members 端点缓存覆盖）。 */
+export const DEFAULT_KNOWN_SEATS = new Set<string>(['ceo', 'c-duty-cos', 'c-duty-coo']);
+
+/** REPL/TUI 输入三态映射（§1489 件②·①@alias 单发②裸词=进房广播 to=room③@未知名报错教名册——aliasMap/knownSeats 注入零硬编码）。 */
+export function mapNaturalToAction(
+  input: string,
+  aliasMap: Map<string, string> = DEFAULT_ALIAS_MAP,
+  knownSeats: Set<string> = DEFAULT_KNOWN_SEATS,
+): MeetingParseResult {
   const t = input.trim();
   if (!t) return { ok: false, reason: 'empty input' };
-  // 最小映射：/list=列表·「批」「准」起=裁决 pending 首封·@席名 起=点名发信·其余=收件（subject=整句）
+  // 最小映射：/list=列表·「批」「准」起=裁决 pending 首封·@席名 起=点名单发·其余=裸词进房广播（to=room·缺省 m-cos 摘除 §1489）
   if (t === '/list') return parseMeetingArgs(['--list']);
   if (t.startsWith('批 ') || t.startsWith('准 ')) {
     const id = t.slice(2).trim();
@@ -465,9 +490,9 @@ export function mapNaturalToAction(input: string): MeetingParseResult {
   }
   const at = t.match(/^@(\S+)\s+(.+)/);   // MVP 单 @（只认首个·余文再含 @ 不展开）
   if (at) {
-    const seat = resolveAtSeat(`@${at[1]}`);
+    const seat = resolveAtSeat(`@${at[1]}`, aliasMap, knownSeats);
     if (!seat.ok) return seat;
     return parseMeetingArgs(['--title', at[2]!.slice(0, 180), '--to', seat.seat]);
   }
-  return parseMeetingArgs(['--title', t.slice(0, 180)]);
+  return parseMeetingArgs(['--title', t.slice(0, 180), '--to', 'room']);
 }

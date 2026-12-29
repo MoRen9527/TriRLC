@@ -19,8 +19,8 @@ test('MT-A1 --meeting 旗挂 tcos 域（CEO 10:38 勘正）：thc tcos --meeting
     assert.equal(r.parsed.action.action, 'send');
     if (r.parsed.action.action === 'send') {
       assert.equal(r.parsed.action.title, 'V 线派工信封');
-      assert.equal(r.parsed.action.type, '流转');
-      assert.equal(r.parsed.action.toSeat, 'm-cos');   // 缺省 to（成员最小集 COS+COO）
+      assert.equal(r.parsed.action.toSeat, 'room');   // §1489 缺省摘除（裸词缺省=进房广播）
+      assert.equal(r.parsed.action.type, 'chat');   // room 信 kind=chat 强制（裁决链正交）
     }
   } else {
     assert.fail('应解析为 meeting 模式');
@@ -42,15 +42,25 @@ test('MT-A1 --meeting 旗挂 tcos 域（CEO 10:38 勘正）：thc tcos --meeting
 
 test('MT-A2 命令族 MVP 映射四面：send/list/ruling/state 各形+kind 标注（§1405 词面收编随改）', () => {
   // §1405 补令③：--tophigh 收编入会旗族（deprecated）——kind:tophigh 标注改 --type 承载
-  const s = parseMeetingArgs(['--title', 'T', '--type', 'tophigh']);
+  const s = parseMeetingArgs(['--title', 'T', '--type', 'tophigh', '--to', 'm-cto']);
   assert.equal(s.ok, true);
   if (s.ok && s.action.action === 'send') {
-    assert.equal(s.action.type, 'tophigh');
+    assert.equal(s.action.type, 'tophigh', '非 room 信 --type 面照守');
+    assert.equal(s.action.toSeat, 'm-cto');
   }
-  // send 缺省 kind=流转
+  // room 信 kind 恒 chat（显式 --type 亦覆——裁决链正交纪律 §1489 ③）
+  const sRoom = parseMeetingArgs(['--title', 'T', '--type', 'tophigh']);
+  if (sRoom.ok && sRoom.action.action === 'send') {
+    assert.equal(sRoom.action.toSeat, 'room');
+    assert.equal(sRoom.action.type, 'chat', 'room 覆显式 type（正交）');
+  }
+  // send 缺省=room 广播 kind=chat（§1489 缺省 m-cos 摘除）
   const s2 = parseMeetingArgs(['--title', 'T']);
   assert.equal(s2.ok, true);
-  if (s2.ok && s2.action.action === 'send') assert.equal(s2.action.type, '流转');
+  if (s2.ok && s2.action.action === 'send') {
+    assert.equal(s2.action.toSeat, 'room');
+    assert.equal(s2.action.type, 'chat');
+  }
   // list+过滤
   const l = parseMeetingArgs(['--list', '--list-state', 'pending', '--list-to', 'm-fsd']);
   assert.equal(l.ok, true);
@@ -413,27 +423,38 @@ test('MT-AT1 @席名 MVP 单 @：--to @剥前缀·自然语点名发信·错名�
   assert.equal(to.ok, true);
   if (to.ok && to.action.action === 'send') assert.equal(to.action.toSeat, 'm-fsd');
   // 自然语 @席名 起=点名发信（余文=subject）
-  const nat = mapNaturalToAction('@m-fsd 帮我看下这个件');
+  const nat = mapNaturalToAction('@c-duty-cos 帮我看下这个件');
   assert.equal(nat.ok, true);
   if (nat.ok && nat.action.action === 'send') {
-    assert.equal(nat.action.toSeat, 'm-fsd');
+    assert.equal(nat.action.toSeat, 'c-duty-cos');
     assert.equal(nat.action.title, '帮我看下这个件');
   }
-  // §1458 b 随改：CLI 零名录硬编码——形状合规席名照通（to_seat 直传·权威校验在服务端收信面）
+  // §1489 判据③：@未知名（缺省名录无）=报错教名册（在册席集提示）
   const unknown = mapNaturalToAction('@m-xxx 不存在的席');
-  assert.equal(unknown.ok, true, '形状合规=照通（零本地名录拦）');
-  if (unknown.ok && unknown.action.action === 'send') assert.equal(unknown.action.toSeat, 'm-xxx');
+  assert.equal(unknown.ok, false, '未知名=教名册拒（§1489 三态）');
+  if (!unknown.ok) {
+    assert.match(unknown.reason, /未知席位/);
+    assert.match(unknown.reason, /c-duty-cos/, '在册席集提示');
+  }
+  // 判据②：@cos→alias 真源 c-duty-cos 单发（缺省名录正形·零硬编码）
+  const aliased = mapNaturalToAction('@cos 帮我看下这个件');
+  assert.equal(aliased.ok, true);
+  if (aliased.ok && aliased.action.action === 'send') assert.equal(aliased.action.toSeat, 'c-duty-cos');
+  // 判据①：裸词=进房广播 to=room
+  const plain2 = mapNaturalToAction('普通发言');
+  assert.equal(plain2.ok, true);
+  if (plain2.ok && plain2.action.action === 'send') {
+    assert.equal(plain2.action.toSeat, 'room');
+    assert.equal(plain2.action.type, 'chat', 'room 信 kind=chat 正交标注');
+  }
   // 形状违例=教学拒（指向服务端名录真源·零第二事实源）
   const bad = mapNaturalToAction('@!! 非法形状');
   assert.equal(bad.ok, false);
   if (!bad.ok) assert.match(bad.reason, /名录真源=GET \/v1\/council\/members/);
-  // --to 形状违例同拒
-  const badTo = parseMeetingArgs(['--title', 'x', '--to', '!!']);
-  assert.equal(badTo.ok, false);
-  if (!badTo.ok) assert.match(badTo.reason, /名录真源/);
-  // 房间可见语义零动断言（journal 全员读=服务端现役·CLI 面零参数面）
-  const plain = mapNaturalToAction('普通发言');
-  assert.equal(plain.ok, true);
+  // §1489：--to 显式旗=直传形（零本地拦·形状权威在服务端收信面——'!!' 亦直传照通）
+  const directTo = parseMeetingArgs(['--title', 'x', '--to', '!!']);
+  assert.equal(directTo.ok, true, '--to 显式旗直传（零本地名录拦）');
+  // 房间可见语义零动断言（journal 全员读=服务端现役·CLI 面零参数面）——plain 断言上移 §1489 三态段
 });
 
 // ── §1476 判②过渡形（0.9.5）·标题字面扫描滤 ──
