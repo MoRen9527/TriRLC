@@ -3690,7 +3690,7 @@ export function createTriRLCApp(env: TriRLCEnv) {
               cwd: original.cwd,
               title: forkedTitle,
             });
-            sessionStore.saveMessages(forkId, messages.map(m => ({
+            sessionStore.saveMessages(forkId, messages.map((m: SessionMessageRecord) => ({   // TS7006 债修（SDE 147921a 五域卷债录·显式注）
               role: m.role,
               content: m.content,
               toolCalls: m.toolCalls ? JSON.parse(m.toolCalls) : null,
@@ -4506,9 +4506,9 @@ export function createTriRLCApp(env: TriRLCEnv) {
 
             const { compactConversation } = await import('../services/compact/compact.js');
             const triLcMessages = messages
-              .filter((m) =>
+              .filter((m: SessionMessageRecord) =>   // TS7006 债修（同上·显式注）
                 (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.length > 0)
-              .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content as string }));
+              .map((m: SessionMessageRecord) => ({ role: m.role as 'user' | 'assistant', content: m.content as string }));
 
             const result = await compactConversation(triLcMessages, body.instructions);
 
