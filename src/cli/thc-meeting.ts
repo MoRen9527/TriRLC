@@ -208,10 +208,18 @@ export function parseMeetingArgs(rest: string[]): MeetingParseResult {
 /** 消息行视图键形（服务端 CouncilMessageRow 主键=msg_id——§1426 键修·id=过渡兜底）。 */
 export type MessageRow = Record<string, unknown>;
 
-/** 消息流视图基元（§1476 重铸=● 状态行流形 CC token——pending 黄/推进态绿·[新]=seen diff·到达≠已读）。 */
+/** smoke 标题字面判（§1476 判②过渡形 0.9.5·kind 滤并存零冲突——存量信 kind=验锚/流转滤不及·标题携 SMOKE TEST 字面即滤。
+ *  判面=核心词面（存量形【SMOKE TEST 候清】非闭词括注——includes 核心词零【】依赖）。过渡形定性：存量 closed 归档后自然退化·
+ *  字面护栏=治理信标题面不携 SMOKE 字样（误报面低如实注）。 */
+export function isSmokeTitle(title: unknown): boolean {
+  return typeof title === 'string' && title.includes('SMOKE TEST');
+}
+
+/** 消息流视图基元（§1476 重铸=● 状态行流形 CC token——pending 黄/推进态绿·[新]=seen diff·到达≠已读·smoke 标题滤 0.9.5）。 */
 export function renderMessages(rows: MessageRow[], seen?: Set<string>): string {
   if (!rows.length) return '（消息流空·0 条）';
   return rows
+    .filter((r) => !isSmokeTitle(r.subject))
     .map((r) => {
       const id = String(r.msg_id ?? r.id ?? '?');
       const state = String(r.state ?? 'pending');
@@ -362,7 +370,7 @@ export async function fetchJournalTail(
       const mid = String(row.msg_id ?? '');
       if (mid && seenIds.has(mid)) continue;   // 同信已显（最新行）——合并
       const line = renderJournalEvent(row, String(row.event ?? '') === 'receive' ? byId.get(mid) : undefined);
-      if (line === null) continue;             // 机制/smoke 滤除（不占合并位——同信后续事件行仍可显）
+      if (line === null || line === '') continue;   // 机制/smoke 滤除（含标题滤空串行·不占合并位——同信后续事件行仍可显）
       if (mid) seenIds.add(mid);
       const t = Date.parse(String(row.ts ?? ''));
       (Number.isFinite(t) && nowMs - t >= 24 * 3600 * 1000 ? past : active).push(line);

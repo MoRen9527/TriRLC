@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseThcArgs, THC_USAGE } from '../src/cli/thc-args.js';
-import { parseMeetingArgs, runMeetingAction, mapNaturalToAction, MEETING_USAGE, type MeetingCliDeps } from '../src/cli/thc-meeting.js';
+import { parseMeetingArgs, runMeetingAction, mapNaturalToAction, MEETING_USAGE, isSmokeTitle, renderMessages, type MeetingCliDeps } from '../src/cli/thc-meeting.js';
 
 // ── args 解析案族 ──
 
@@ -434,4 +434,34 @@ test('MT-AT1 @席名 MVP 单 @：--to @剥前缀·自然语点名发信·错名�
   // 房间可见语义零动断言（journal 全员读=服务端现役·CLI 面零参数面）
   const plain = mapNaturalToAction('普通发言');
   assert.equal(plain.ok, true);
+});
+
+// ── §1476 判②过渡形（0.9.5）·标题字面扫描滤 ──
+
+test('MT-SM1 isSmokeTitle 纯函数+流面/尾段滤集成（kind 滤并存零冲突·过渡形）', async () => {
+  // 纯函数面（字面判·非串/零命中零误报）
+  assert.equal(isSmokeTitle('【SMOKE TEST 候清】探针信'), true);
+  assert.equal(isSmokeTitle('【SMOKE TEST】x'), true);
+  assert.equal(isSmokeTitle('普通流转信'), false);
+  assert.equal(isSmokeTitle(undefined), false);
+  assert.equal(isSmokeTitle(123), false);
+  // 消息流面滤集成（kind=验锚 存量形·标题字面滤命中）
+  const rows = [
+    { msg_id: 'CV-r', state: 'pending', kind: '验锚', from_seat: 'm-cos', to_seat: 'ceo', subject: '【SMOKE TEST 候清】存量探针' },
+    { msg_id: 'CV-k', state: 'pending', kind: '流转', from_seat: 'm-cos', to_seat: 'ceo', subject: '正常信' },
+  ];
+  const rendered = renderMessages(rows);
+  assert.doesNotMatch(rendered, /SMOKE TEST/, '存量 smoke 标题信零出现（kind 滤并存·标题扫描滤补）');
+  assert.match(rendered, /正常信/, '正常信零误伤（字面护栏）');
+  // 尾段滤集成（msgCard subject smoke→卡片空串行→整行滤）
+  const logRows = [{ event: 'receive', msg_id: 'CV-r', ts: '2026-12-29T06:00:00Z', detail_json: '{"from":"m-cos","to":"ceo","kind":"验锚"}' }];
+  const msgs = [{ msg_id: 'CV-r', state: 'pending', kind: '验锚', from_seat: 'm-cos', to_seat: 'ceo', subject: '【SMOKE TEST 候清】存量探针' }];
+  const fetchFn = (async (url: unknown) => {
+    const u = String(url);
+    if (u.includes('/v1/council/log')) return { ok: true, status: 200, json: async () => ({ ok: true, log: logRows }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: msgs }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const r = await runMeetingAction({ action: 'join' }, { fetchFn, token: 't' });
+  assert.equal(r.exitCode, 0);
+  assert.doesNotMatch(r.output, /SMOKE TEST/, '尾段渲染链 smoke 标题零出（§1476 判②过渡形）');
 });
