@@ -281,8 +281,8 @@ test('MT-J5 join 入会=journal 尾段渲染形（§1458 卡片/摘要混合·DE
   assert.match(r.output, /活跃\/往期分层/);                      // §1476 ③时间分层
   assert.match(r.output, /最近 5 事件/);
   // 消息型=聊天流卡片（§1501 聊天流形·§1504 件三 per-seat 色染·发言人行+正文行 subject 全文面）
-  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[\d\dmm-cos\x1b\[0m\x1b\[90m→m-cto·\d\d:\d\d\x1b\[0m/, '聊天流发言人行（kind 灰注+per-seat 色染+from→to·HH:MM）');
-  assert.match(r.output, /\n  \x1b\[37m卡片化件\x1b\[0m \x1b\[90m#CV-9·pending\x1b\[0m/, '聊天流正文行（subject 主色+元数据灰注）');
+  assert.match(r.output, /\x1b\[\d\dmm-cos\x1b\[0m> 卡片化件/, '§1544 身份> 形（per-seat 色染+正文首行）');
+  assert.match(r.output, /\n  \x1b\[2m#CV-9·pending·\d\d:\d\d\x1b\[0m/, 'dim 尾注形（机器账在尾注·零去尾照守）');
   // 非消息型=● 摘要族（推进态绿）
   assert.match(r.output, /● .*已裁 CV-8→approve·\d\d:\d\d/);
   assert.match(r.output, /● .*CV-7 流转→closed·\d\d:\d\d/);
@@ -316,7 +316,7 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→PO
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /最高会议 journal/);
   assert.match(r.output, /已发送→m-cos·流转/, '§1426 回执视图化照守');
-  assert.match(r.output, /●\x1b\[0m \x1b\[90mk \x1b\[0m\x1b\[\d\dmm-cos\x1b\[0m\x1b\[90m→m-fsd·\d\d:\d\d/, '§1476 ● 形尾段（§1504 聊天流形发言人行 per-seat 色染）');
+  assert.match(r.output, /\x1b\[\d\dmm-cos\x1b\[0m> s/, '§1544 身份> 形尾段（首行人话）');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
   assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
   assert.match(calls[2]!, /^POST .*\/v1\/council\/messages$/);     // ③发信（继续交互）
@@ -517,7 +517,7 @@ test('MT-SJ2 seatColor 出口形（§1504 件三·renderMessages 发言人行 pe
     { msg_id: 'CV-1', state: 'pending', kind: 'k', from_seat: 'm-cos', to_seat: 'ceo', subject: 's', created_at: new Date().toISOString() },
   ];
   const rendered = renderMessages(rows);
-  assert.ok(rendered.includes(`${seatColor('m-cos')}m-cos\x1b[0m\x1b[90m→ceo·`), '发言人行 from=per-seat 色染（稳定映射出口·includes 子串零 regex 拼炸）');
+  assert.ok(rendered.includes(`${seatColor('m-cos')}m-cos\x1b[0m> s`), '发言行 from=per-seat 色染（稳定映射出口·includes 子串形）');
 });
 
 // ── 0.9.12 双行回显修随铸（doc 透传链+回显简裁）──

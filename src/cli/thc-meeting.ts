@@ -242,24 +242,67 @@ export function isTestKind(kind: unknown): boolean {
  *  （无时戳信=活跃面零误判照守）。kind=chat 词面摘除照守。
  *  §1504 件三质感全链：发言人 per-seat 色分（seatColor 稳定映射零硬编码）/正文主色 white/
  *  dim 元数据全链/信间空行排版节奏（CC 对表）。 */
+/** §1544 件① markdown ANSI 渲染（零依赖轻量三形·照 r-ink-tui components/Markdown.tsx 三形行为
+ *  对表——React/ink 组件形不适 readline 直出环境·ANSI 直出形=工程实现注·毕报候 CTO 勘差）。
+ *  三形：代码块（``` 等宽保形零渲染原样行）+加粗（**text**→ANSI bold）+表格（|a|b| 等宽列对齐）。
+ *  边界照卷：解析失败兜底=降级裸文（宁裸文不错排·try/catch 全包裹）·范围=发言正文（系统消息
+ *  纯文本零渲染照 §1408）。 */
+export function renderMarkdownAnsi(content: string): string {
+  try {
+    const lines = content.split('\n');
+    const out: string[] = [];
+    let inCode = false;
+    const tableBuf: string[][] = [];
+    const flushTable = (): void => {
+      if (!tableBuf.length) return;
+      const cols = Math.max(...tableBuf.map((r) => r.length));
+      const widths: number[] = [];
+      for (let c = 0; c < cols; c++) widths.push(Math.max(...tableBuf.map((r) => String(r[c] ?? '').length)));
+      for (const row of tableBuf) {
+        out.push('  ' + row.map((cell, c) => String(cell ?? '').padEnd(widths[c] ?? 0)).join('  '));
+      }
+      tableBuf.length = 0;
+    };
+    for (const raw of lines) {
+      const line = raw;
+      if (line.trim().startsWith('```')) { flushTable(); inCode = !inCode; continue; }   // 围栏行零出（等宽保形=内容原样）
+      if (inCode) { out.push('  ' + line); continue; }   // 代码块=原样行缩进保形（终端缺省等宽）
+      // 表格行（|a|b| 形·分隔行 |---|---| 零出）
+      if (/^\s*\|.+\|\s*$/.test(line) && !/^\s*\|[\s:|-]+\|\s*$/.test(line)) {
+        tableBuf.push(line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
+        continue;
+      }
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;   // 表头分隔行零出
+      flushTable();
+      // 加粗 **text** →ANSI bold（\x1b[1m..\x1b[22m）
+      out.push(line.replace(/\*\*([^*]+)\*\*/g, '\x1b[1m$1\x1b[22m'));
+    }
+    flushTable();
+    return out.join('\n');
+  } catch {
+    return content;   // 解析失败兜底=降级裸文（宁裸文不错排照卷）
+  }
+}
+
 export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: number = Date.now()): string {
   const live = rows.filter((r) => !isSmokeTitle(r.subject) && !isTestKind(r.kind));   // §1506：kind∈{smoke,test} 滤随扩
   if (!live.length) return '（消息流空·0 条）';
   const renderOne = (r: MessageRow): string => {
     const id = String(r.msg_id ?? r.id ?? '?');
     const state = String(r.state ?? 'pending');
-    const kind = String(r.kind ?? '');
     const fresh = seen && !seen.has(id) ? ' [新]' : '';
-    const dot = state === 'pending' ? `${C_YELLOW}●${C_RESET}` : `${C_GREEN}●${C_RESET}`;
-    const kindFace = kind && kind !== 'chat' ? `${C_GRAY}${kind} ${C_RESET}` : '';
-    // 发言人行：● from（per-seat 色染·reset 夹层照现役惯例）→to·HH:MM（结构灰）+ [新]
+    // §1544 件③：发言行=「身份> 消息正文」（首行人话——零 ● 形零 re: 头行零 @ 前缀——@保留
+    // 点名语义 §1486 零稀释）·from per-seat 色染+正文正常前景零色包裹（§1544 件②正文亮）
     const from = String(r.from_seat ?? '?');
-    const head = `${dot} ${kindFace}${seatColor(from)}${from}${C_RESET}${C_GRAY}→${String(r.to_seat ?? '?')}·${hhmm(r.created_at)}${C_RESET}${fresh}`;
-    // 正文行：subject 主色（CC text white）+元数据灰注（#id·state——裁决引用位·次要面）
-    const bodyLine = `  ${C_WHITE}${String(r.subject ?? '')}${C_RESET} ${C_GRAY}#${id}·${state}${C_RESET}`;
-    // body 续行（dim 缩进·若有）
-    const detail = r.body ? `\n  ${C_DIM}${String(r.body)}${C_RESET}` : '';
-    return `${head}\n${bodyLine}${detail}`;
+    const bodyMd = renderMarkdownAnsi(String(r.subject ?? '') + (r.body ? '\n' + String(r.body) : ''));
+    const mdLines = bodyMd.split('\n');
+    const head = `${seatColor(from)}${from}${C_RESET}> ${mdLines[0] ?? ''}${fresh}`;
+    // 正文续行（markdown 渲染行原样·若有）
+    const rest = mdLines.length > 1 ? '\n' + mdLines.slice(1).join('\n') : '';
+    // §1544 件②：元信息 dim 尾注（#id·state·HH:MM——机器账在尾注·msg_id 引用锚零去尾照守
+    // ·pending 在途可见 dim 化保留照 §1408·dim 集=C_DIM 暗形——正文亮元信息暗）
+    const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
+    return `${head}${rest}${meta}`;
   };
   // §1536 正序统一（CPO 定形卷 698b586ae）：wire DESC（最新在前）→视图 **ASC 旧上新下**（与 journal
   // 同构·倒序+混搭形同废）——折叠是空间管理不是顺序例外：段内一律正序
