@@ -12,6 +12,7 @@ export const THC_DOMAINS = ['tcos', 'tos', 'trimmc', 'trimlc', 'trirmc', 'trirlc
 export type ThcDomain = Exclude<(typeof THC_DOMAINS)[number], 'tos'>;
 
 import { parseMeetingArgs, MEETING_USAGE, MEETING_JOIN_FLAGS, MEETING_JOIN_ALIAS_RETIRED, MEETING_JOIN_TEACHING_HINT } from './thc-meeting.js';
+import { parseBoardArgs, BOARD_USAGE } from './thc-board.js';
 import { parseDaemonArgs, DAEMON_USAGE } from './thc-daemon.js';
 
 // §1405 补令①：--meeting 顶层化=第五模式旗族（与 domain/named/version/help 并列·域词元零需·隐含 tcos）
@@ -59,7 +60,7 @@ export interface ThcInstallCommand {
   list?: boolean;
 }
 
-export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand | import('./thc-meeting.js').MeetingCommand | import('./thc-daemon.js').DaemonCommand;
+export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand | import('./thc-meeting.js').MeetingCommand | import('./thc-daemon.js').DaemonCommand | import('./thc-board.js').BoardCommand;
 
 export interface ThcVersionInfo {
   mode: 'version';
@@ -94,6 +95,7 @@ export const THC_USAGE = [
   '      -c <engine>      引擎切换（thc|claude-code|dsh|dsh-acp·缺省=thc；-c 出现⇒THC 作 watchdog+注册/投递壳）',
   '      --profile <p>    dsh-acp 池席 profile（如 acp-<seat>）',
   '  thc --meeting | --supreme [动作旗...]         最高会议接入（tcos 域·入会即恢复 journal 尾段内建·详 --help）',
+  '  thc --board get|set <entry-json> [旗...]     共享板读写（§1581·per-seat 槽 upsert·详 --help --board）',
   '  thc --version | --help',
   '',
   'Examples:',
@@ -132,6 +134,12 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
         ...(m.joinFlag ? { joinFlag: true } : {}),
       },
     };
+  }
+  // §1581 board 独立构件（CLI 面②·照 --meeting 顶层族形——DEM-061 第三屏读写底座）
+  if (first === '--board') {
+    const b = parseBoardArgs(argv.slice(1));
+    if (!b.ok) return fail(`board: ${b.reason}\n\n${BOARD_USAGE}`);
+    return { ok: true, parsed: b.command };
   }
 
   // T1·§1314②（CEO 10:38 勘正前置）：thc tcos --meeting …=域显式形照守——**域面词=tcos

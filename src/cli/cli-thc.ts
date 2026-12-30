@@ -51,6 +51,11 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
     }
     return runMeetingAction(cmd.action, {}, { journalPrelude: cmd.joinFlag === true });
   }
+  // §1581 board 读写入口分派（CLI 面②·实现体 thc-board.ts 模块——DEM-061 第三屏读写底座·TUI 投影候 CPO keys 定形）
+  if (r.parsed.mode === 'board') {
+    const { runBoardAction } = await import('./thc-board.js');
+    return runBoardAction(r.parsed.action, {});
+  }
   // ①域化 --daemon 子命令分派（§1413 施工形①·MVP 三读·实现体 thc-daemon.ts 模块·domain-machines.tsv 单源消费）
   if (r.parsed.mode === 'daemon') {
     const { runDaemonAction } = await import('./thc-daemon.js');
