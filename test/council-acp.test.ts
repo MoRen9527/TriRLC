@@ -107,7 +107,7 @@ test('CA-C1 runCouncilPollOnce 单拍：喂入 prompt 载荷+回收 POST body（
   assert.deepEqual(r, { polled: 1, fed: 1, replied: 1 }, '拍读数（拉/喂/回）');
   assert.equal(prompts[0]?.subject, '@cos 点名办这个', '喂入 subject');
   assert.equal(prompts[0]?.body, '正文', '喂入 body');
-  const post = calls.find((c) => c.method === 'POST');
+  const post = calls.find((c) => c.method === 'POST' && !c.url.includes('read-cursor'));   // 回收 POST 精取（read-cursor 上报零撞位）
   assert.ok(post, '回收 POST 在');
   const body = JSON.parse(post!.body ?? '{}') as Record<string, unknown>;
   assert.equal(body.from_seat, 'c-duty-cos', '回收 from=council 身份（c-duty·身份面）');
@@ -193,4 +193,27 @@ test('CA-D2 TOS 席名信喂入销证案（563b 根因销）+r-duty 系回归', 
   const c2 = mkMockClient(['不该喂']);
   const r2 = await runCouncilPollOnce(cfg2, c2.client, new Set(), { fetchFn: (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: [{ msg_id: 't3', from_seat: 'm-unknown', to_seat: 'room', kind: 'chat', subject: '未知席信' }] }) })) as unknown as typeof fetch });
   assert.equal(r2.fed, 0, '非键名非名录席零入（准入照守）');
+});
+
+// ── 0.9.14 件二随铸（游标上报·§1537 到达即标）──
+
+test('CA-E1 喂入成功→read-cursor 上报（技术到达即标·fire-and-forget 零阻）', async () => {
+  const posts: { url: string; body?: string }[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: string }) => {
+    if (init?.method === 'POST' && String(url).includes('read-cursor')) {
+      posts.push({ url: String(url), body: init?.body });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+    }
+    if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true, message: { msg_id: 'r1' } }) } as unknown as Response;
+    return { ok: true, status: 200, json: async () => ({ ok: true, messages: [{ msg_id: 'f405', from_seat: 'm-cos', to_seat: 'room', kind: 'chat', subject: '点名信' }] }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const { client } = mkMockClient(['应答']);
+  const cfg = resolveCouncilAcpConfig({ TCOS_CALLER_TOKENS: '{"ceo":"tk","m-cos":"tk-m"}' } as unknown as NodeJS.ProcessEnv);   // 真值形（SDE 形意勘锚·零值键滤零照守）
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const r = await runCouncilPollOnce(cfg, client, new Set(), { fetchFn });
+  assert.deepEqual({ fed: r.fed, replied: r.replied }, { fed: 1, replied: 1 });
+  await new Promise((res) => setTimeout(res, 50));   // fire-and-forget 异步拍落定
+  assert.equal(posts.length, 1, '游标上报一拍');
+  assert.match(posts[0]!.url, /read-cursor$/, '端点形');
+  assert.equal((JSON.parse(posts[0]!.body ?? '{}') as Record<string, unknown>).last_received, 'f405', '游标=喂入 msg_id（轮级指针）');
 });

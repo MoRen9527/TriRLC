@@ -141,6 +141,12 @@ export async function runCouncilPollOnce(
     fed++;
     try {
       const reply = await client.prompt(msg);
+      // §1537 件二：喂入成功=技术到达——游标上报（fire-and-forget 零阻主链·已读≠已办零考核挂钩）
+      void doFetch(`${base}/v1/council/read-cursor`, {
+        method: 'POST',
+        headers: councilHeaders(cfg),
+        body: JSON.stringify({ last_received: msg.msgId }),
+      }).catch(() => { /* 上报败=下拍再报·零阻 */ });
       if (reply.text.trim()) {
         const resp = await doFetch(`${base}/v1/council/messages`, {
           method: 'POST',

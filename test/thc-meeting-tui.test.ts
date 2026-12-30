@@ -62,15 +62,15 @@ test('TT-A2 老信分层不混排（§1504 件二改铸=自然日界）：今日
   const pastIdx = all.indexOf('── 往期');
   const newIdx = all.indexOf('今日新信');
   const oldIdx = all.indexOf('昨日老信');
-  assert.ok(pastIdx >= 0, '往期段分隔头在（`── 往期（昨日及更早·N 件）──` 计数形）');
+  assert.ok(pastIdx >= 0, '往期段分隔头在（日期+条数摘要形·§1536）');
   assert.ok(newIdx >= 0 && pastIdx >= 0 && oldIdx >= 0, '两信均在面');
   assert.ok(newIdx < pastIdx && pastIdx < oldIdx, '今日活跃段在前·往期段折叠置底·老信零混入活跃流（顺序断言）');
-  assert.match(all, /\x1b\[2m── 往期（昨日及更早·1 件）──\x1b\[0m/, '折叠计数形段头 dim token（N 件=1）');
+  assert.match(all, /\x1b\[2m── 往期（12-28 及更早·1 件）──\x1b\[0m/, '折叠段标题=日期+条数 dim token（§1536 形·N 件=1）');
   // 跨日界判据语义差实锚（问②）：昨日 22:0x 信（<24h 窗但跨日历日）=往期段（§1501 24h 界下曾误活跃段）
   const lateNight = renderMessages([
     { id: 'm-ln', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '昨夜 22 点信', created_at: '2026-12-28T22:00:00+08:00' },
   ], undefined, now);
-  assert.match(lateNight, /── 往期（昨日及更早·1 件）──/, '昨日 22:0x 信入往期段（14h<24h 但跨日历日·CEO 直觉「昨天的=老」对齐）');
+  assert.match(lateNight, /── 往期（12-28 及更早·1 件）──/, '昨日 22:0x 信入往期段（跨日历日·CEO 直觉「昨天的=老」对齐）');
   // 纯活跃面零往期头
   const fresh = renderMessages([{ id: 'm-n', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '今信', created_at: '2026-12-29T11:00:00+08:00' }], undefined, now);
   assert.ok(!fresh.includes('往期'), '纯活跃面零往期段头');
@@ -91,10 +91,10 @@ test('TT-A3 线性文本流形断言（门判据③）：零卡片零盒子零�
   assert.ok(all.split('\n').every((l) => !l.includes('|')), '表格竖线零出');
 });
 
-test('TT-B1 成员单行状态条 IA 形（§1501 ②门判据④）：●在会/○候命灰标逐字+零旧形', () => {
+test('TT-B1 成员单行状态条 IA 形（§1501 ②+§1537 三值扩位）：零游标=○候命零虚标/灰标逐字', () => {
   const members = [{ seat: 'ceo' }, { seat: 'c-duty-cos' }, { seat: 'c-duty-coo', status: 'standby' }];
   const line = renderRoster(members);
-  assert.equal(line, `成员: ceo● c-duty-cos● \x1b[2mc-duty-coo○候命\x1b[0m`, 'IA 对表卷正形逐字（●正色/○候命 dim）');
+  assert.equal(line, `成员: ceo○候命 c-duty-cos○候命 \x1b[2mc-duty-coo○候命\x1b[0m`, '零游标=○候命（§1537 如实不虚标·灰态 §1446 照守）');
   assert.match(renderRoster([]), /成员: （名录空/, '空名录如实注');
   // 零旧形断言（§1475 在册 N 席/role 括注退役——IA 正形一行式简形）
   assert.ok(!line.includes('在册'), '「在册 N 席」旧形零出');
@@ -182,7 +182,7 @@ test('TT-F1 renderNewRows 增量形（§1508 第五件·append-only 拆形）', 
   assert.ok(block.includes(`${seatColor('c-duty-cos')}c-duty-cos`), '质感全链照守（per-seat 色染）');
   // 跨日界分段照守（新到的昨日信=补投形·段头随行）
   const late = renderNewRows([{ id: 'n3', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '昨日补投信', created_at: '2026-12-28T22:00:00+08:00' }], new Set(), Date.parse('2026-12-29T12:00:00+08:00'));
-  assert.match(late, /── 往期（昨日及更早·1 件）──/, '新到昨日信入往期段（日界分段照守）');
+  assert.match(late, /── 往期（12-28 及更早·1 件）──/, '新到昨日信入往期段（日界分段照守）');
 });
 
 test('TT-F2 append-only 门判据①②：发送回显 msg_id 预 seen→下拍零流内追加+同信零二次显', () => {
@@ -207,7 +207,7 @@ test('TT-F3 append-only 门判据③：历史段首绘一次零重绘（seen 全
   ];
   // 首绘=renderMessages 全量（含往期段）
   const fullView = renderMessages(historyRows, new Set(), now);
-  assert.match(fullView, /── 往期（昨日及更早·1 件）──/, '首绘含历史段');
+  assert.match(fullView, /── 往期（12-28 及更早·1 件）──/, '首绘含历史段');
   // 首绘后 seen 全填（draw() 尾接线语义）→后续拍增量=空串（历史段零重出·状态条零重绘）
   const seenAfterFirstDraw = new Set(['h1', 'h2']);
   assert.equal(renderNewRows(historyRows, seenAfterFirstDraw, now), '', '后续 poll 零往期段重出（历史段首绘一次）');
@@ -222,7 +222,7 @@ test('TT-G1 合一区组合语义（§1512·区级零重复+跨区 msg_id 单现
   // 合一区首绘全量（历史段+活跃段一次成形·零尾段独立区·零 seen 参=历史恢复面零 [新]）
   const seen = new Set<string>();
   const firstPaint = renderMessages(rows, undefined, now);
-  assert.match(firstPaint, /── 往期（昨日及更早·1 件）──/, '首绘全量含历史段（入会恢复面）');
+  assert.match(firstPaint, /── 往期（12-28 及更早·1 件）──/, '首绘全量含历史段（入会恢复面）');
   assert.ok(!firstPaint.includes('[新]'), '历史信零 [新]（首绘面·误标实锚根除）');
   // seen 全量入集（draw() 尾接线语义）→增量零重出（同信单现·四卡形根除）
   for (const r of rows) seen.add(String(r.id));
@@ -329,4 +329,56 @@ test('TT-H1 追加点 ❯ 重绘源级断言（0.9.13 件三·draw 增量/变更
   const drawSeg = tuiSrc.slice(tuiSrc.indexOf('const draw = async'), tuiSrc.indexOf('const rl = createInterface'));
   assert.ok(/if \(increment\) \{ out\(increment\); rl\.prompt\(\); \}/.test(drawSeg), '增量追加点后 rl.prompt() 重绘（❯ 消失实锚修·输入面不断流）');
   assert.ok(/for \(const line of changes\) out\(`\$\{C_GRAY\}\$\{line\}\$\{C_RESET\}`\); rl\.prompt\(\); \}/.test(drawSeg), '成员变更追加点后 rl.prompt() 重绘（同形）');
+});
+
+// ── 0.9.14 随铸（§1536 正序统一+§1537 已读 A 形·CPO 两卷 698b586ae/7575dca13 照卷）──
+
+test('TT-J1 正序统一（§1536 件一）：wire DESC→视图 ASC 旧上新下+段内正序+流尾追加照守', () => {
+  const now = Date.parse('2026-12-30T12:00:00+08:00');
+  // wire DESC 序输入（最新在前·server listLog wire 照守）
+  const rows = [
+    { id: 'w3', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '最新信丙', created_at: '2026-12-30T11:30:00+08:00' },
+    { id: 'w2', state: 'pending', kind: 'chat', from_seat: 'c-duty-cos', to_seat: 'room', subject: '今日信乙', created_at: '2026-12-30T09:00:00+08:00' },
+    { id: 'w1', state: 'closed', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '昨日信甲', created_at: '2026-12-29T10:00:00+08:00' },
+  ];
+  const all = renderMessages(rows, undefined, now);
+  const p2 = all.indexOf('今日信乙');
+  const p3 = all.indexOf('最新信丙');
+  assert.ok(p2 >= 0 && p3 > p2, '活跃段内 ASC 旧上新下（乙<丙——新在下·往史上翻）');
+  // 折叠=空间管理非顺序例外：往期段（甲）折叠置底·段内正序
+  const pastHead = all.indexOf('── 往期');
+  const p1 = all.indexOf('昨日信甲');
+  assert.ok(pastHead > p3, '往期折叠段置底（流尾=今日活跃段）');
+  assert.ok(p1 > pastHead, '往期段内甲在折叠段头后（段内正序·旧上新）');
+});
+
+test('TT-J2 折叠段标题=日期+条数摘要（§1536 照 CPO 卷·§1512 分层行照守）', () => {
+  const now = Date.parse('2026-12-30T12:00:00+08:00');
+  const rows = [
+    { id: 'p1', state: 'closed', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '老信一', created_at: '2026-12-28T10:00:00+08:00' },
+    { id: 'p2', state: 'closed', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '老信二', created_at: '2026-12-29T10:00:00+08:00' },
+  ];
+  const all = renderMessages(rows, undefined, now);
+  assert.match(all, /── 往期（12-29 及更早·2 件）──/, '折叠标题=日期（昨日 MM-DD）+条数（N 件）摘要形');
+});
+
+test('TT-K1 已读 A 形三值（§1537 件二）：●已读至#id/○候命/灰 §1446+轮转判渲染侧', () => {
+  // 三值形态：已读（游标≥latest）/候命（游标落后或缺·如实不虚标）/灰（standby 照守）
+  const members = [
+    { seat: 'ceo', last_received: 'CV-20261229-f405' },
+    { seat: 'c-duty-cos', last_received: 'CV-20261229-f100' },   // 落后 latest→候命
+    { seat: 'c-duty-coo' },                                       // 游标缺→候命（零虚标）
+    { seat: 'c-duty-fsd', status: 'standby' },                    // 灰态照守
+  ];
+  const line = renderRoster(members, 'CV-20261229-f405');
+  assert.match(line, /ceo●已读至#CV-20261229-f405/, '已读态=●已读至#游标');
+  assert.match(line, /c-duty-cos○候命/, '落后 latest=○候命（轮转判·新广播未达如实）');
+  assert.match(line, /c-duty-coo○候命/, '游标缺=○候命（零虚标）');
+  assert.match(line, /\x1b\[2mc-duty-fsd○候命\x1b\[0m/, '灰态 dim 照守（§1446）');
+  // 轮转：新广播后同席游标相等→翻回已读（收到再翻）
+  const line2 = renderRoster([{ seat: 'c-duty-cos', last_received: 'CV-20261229-f500' }], 'CV-20261229-f500');
+  assert.match(line2, /c-duty-cos●已读至#CV-20261229-f500/, '收到再翻已读（游标进到位）');
+  // 零 latest 基线（无 room 信面）=游标有即已读（零虚标风险——真实游标）
+  const line3 = renderRoster([{ seat: 'ceo', last_received: 'CV-x' }], undefined);
+  assert.match(line3, /ceo●已读至#CV-x/, '零 latest 基线=已读照标（游标真实面）');
 });

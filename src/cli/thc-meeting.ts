@@ -261,18 +261,26 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
     const detail = r.body ? `\n  ${C_DIM}${String(r.body)}${C_RESET}` : '';
     return `${head}\n${bodyLine}${detail}`;
   };
-  // 件二自然日界分层（本地日历日·今日=活跃/昨日及更早=往期折叠计数·无时戳信=活跃面零误判照守）
+  // §1536 正序统一（CPO 定形卷 698b586ae）：wire DESC（最新在前）→视图 **ASC 旧上新下**（与 journal
+  // 同构·倒序+混搭形同废）——折叠是空间管理不是顺序例外：段内一律正序
+  const asc = [...live].reverse();
+  // 自然日界分层（§1504 件二·本地日历日·今日=活跃/昨日及更早=往期折叠计数·无时戳信=活跃面照守）
   const nowDay = new Date(now).toDateString();
   const active: string[] = [];
   const past: string[] = [];
-  for (const r of live) {
+  for (const r of asc) {
     const t = Date.parse(String(r.created_at ?? ''));
     const isToday = Number.isFinite(t) ? new Date(t).toDateString() === nowDay : true;
     (isToday ? active : past).push(renderOne(r));
   }
   const parts: string[] = [];
   if (active.length) parts.push(active.join('\n\n'));
-  if (past.length) parts.push(`${C_DIM}── 往期（昨日及更早·${past.length} 件）──${C_RESET}\n${past.join('\n\n')}`);
+  if (past.length) {
+    // 折叠段标题=日期+条数摘要（§1536 照 CPO 卷·§1512 分层行照守——日期=昨日日历日 MM-DD 形）
+    const yd = new Date(now - 86_400_000);
+    const dateFace = `${String(yd.getMonth() + 1).padStart(2, '0')}-${String(yd.getDate()).padStart(2, '0')}`;
+    parts.push(`${C_DIM}── 往期（${dateFace} 及更早·${past.length} 件）──${C_RESET}\n${past.join('\n\n')}`);
+  }
   return parts.join('\n\n');
 }
 

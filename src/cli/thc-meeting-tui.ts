@@ -17,7 +17,7 @@
 // memberChangeLines 纯函数白盒；readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例·
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
-import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
@@ -32,16 +32,22 @@ export interface PollResult {
   rows?: MessageRow[];
 }
 
-/** 成员状态视图·单行状态条（§1501 ②·IA 对表卷四栏对号逐字形：`成员: ceo● c-duty-cos●
- *  c-duty-coo○候命`——●在会正色/○候命灰标 dim（CC dimText token）·名录驱动零消息流推导
- *  （§1475 线零回退·council-members.json 真源）。禁列照守：成员卡片/侧栏头像墙零入。 */
-export function renderRoster(members: MessageRow[]): string {
+/** 成员状态视图·单行状态条（§1501 ②·IA 对表卷四栏对号——名录驱动零消息流推导 §1475 线）。
+ *  §1537 件二已读 A 形扩位（CPO 定形卷 7575dca13）：状态标三值——
+ *  ①灰态（名录 standby）`${seat}○候命` dim（§1446 照守·未实体化不标）；
+ *  ②已读态 last_received≥latestRoomId→`${seat}●已读至#${last_received}`（技术到达即标·轮级游标）；
+ *  ③候命态 last_received 缺或落后 latest→`${seat}○候命`（新广播未达·如实不虚标）。
+ *  轮转语义=渲染侧判（新广播翻候命·收到再翻已读——零 server 写·msg_id 字典序=时间序照
+ *  server 生成形）。已读≠已办（标记只证送达·零考核挂钩）·禁逐信 B 案（§1537 落点裁决）。 */
+export function renderRoster(members: MessageRow[], latestRoomId?: string): string {
   if (!members.length) return '成员: （名录空·council-members.json 面候补录）';
-  const items = members.map((m) =>
-    m.status === 'standby'
-      ? `${C_DIM}${String(m.seat)}○候命${C_RESET}`
-      : `${String(m.seat)}●`,
-  );
+  const items = members.map((m) => {
+    const seat = String(m.seat);
+    if (m.status === 'standby') return `${C_DIM}${seat}○候命${C_RESET}`;   // §1446 灰态照守
+    const last = m.last_received ? String(m.last_received) : '';
+    if (last && (!latestRoomId || last >= latestRoomId)) return `${seat}●已读至#${last}`;
+    return `${seat}○候命`;   // 未达如实（新广播未收/游标缺·零虚标）
+  });
   return `成员: ${items.join(' ')}`;
 }
 
@@ -175,8 +181,10 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       const viewRows = filterGroupView(r.rows, deps.fromSeat ?? 'ceo', knownSeats);
       // §1508 第五件：事件驱动 append-only——入会首绘一次全量（历史段+活跃段+状态条）·后续拍只追加新到行（renderNewRows 增量·旧行零触·历史段零重绘）
       if (firstDraw) {
+        // §1537 件二：latest room 信基线（wire DESC 首个 to=room·滤 smoke/kind 后同源 renderMessages 消费面）
+        const latestRoomId = viewRows.find((r) => String(r.to_seat ?? '') === 'room' && !isSmokeTitle(r.subject) && !isTestKind(r.kind));
         const memberView = rm.exitCode === 0 && rm.rows
-          ? renderRoster(rm.rows)
+          ? renderRoster(rm.rows, latestRoomId ? String(latestRoomId.msg_id ?? latestRoomId.id ?? '') : undefined)
           : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
         // 首绘=历史恢复面零 [新]（§1512 seen 全局单集——全量入集后增量只对真新到信）
         out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows)}\n${memberView}`);

@@ -292,7 +292,7 @@ test('MT-J5 join 入会=journal 尾段渲染形（§1458 卡片/摘要混合·DE
   const cv8Lines = r.output.split('\n').filter((l) => l.includes('CV-8'));
   assert.equal(cv8Lines.length, 1, '同信多事件合并一行（最新事件行）');
   // DESC 尾段正形：最新条（CV-9 卡片）在前·最旧（CV-7）在后
-  assert.ok(r.output.indexOf('卡片化件') < r.output.indexOf('CV-7 流转→closed'), '最新在前（DESC 序尾段）');
+  assert.ok(r.output.indexOf('卡片化件') < r.output.indexOf('CV-7 流转→closed'), '最新在前（DESC 序尾段·journal 面照役——§1536 件一范围=renderMessages 消息流面零涉 journal）');
   // 两拍方案 Z：先 log 后 messages
   assert.match(calls[0]!, /\/v1\/council\/log/);
   assert.match(calls[1]!, /\/v1\/council\/messages/);
@@ -491,10 +491,13 @@ test('MT-SM1 isSmokeTitle 纯函数+流面/尾段滤集成（kind 滤并存零�
 // ── §1504 件二/件三随铸（自然日界 journal 面+seatColor 出口形）──
 
 test('MT-SJ1 journal 尾段日界分层（§1504 件二·自然日界照 renderMessages 同判据·计数形段头）', async () => {
+  const d = (daysAgo: number, h: number): string => new Date(Date.now() - daysAgo * 86_400_000 - (24 - h) * 0).toISOString();
+  const todayTs = new Date().toISOString();                                    // 本地今日（动态·零写死）
+  const yesterdayTs = new Date(Date.now() - 86_400_000).toISOString();         // 本地昨日→往期（动态）
   const logRows = [
-    { event: 'receive', msg_id: 'CV-t', ts: '2026-12-29T02:00:00Z', detail_json: '{"from":"m-cos","to":"ceo","kind":"k"}' },   // 本地今日
-    { event: 'ruling', msg_id: 'CV-y', ts: '2026-12-28T01:30:00Z', detail_json: '{"decision":"approve"}' },                    // 本地昨日→往期
-    { event: 'advance:closed', msg_id: 'CV-z', ts: '2026-12-28T03:00:00Z', detail_json: '{}' },                                // 昨日→往期
+    { event: 'receive', msg_id: 'CV-t', ts: todayTs, detail_json: '{"from":"m-cos","to":"ceo","kind":"k"}' },
+    { event: 'ruling', msg_id: 'CV-y', ts: yesterdayTs, detail_json: '{"decision":"approve"}' },
+    { event: 'advance:closed', msg_id: 'CV-z', ts: yesterdayTs, detail_json: '{}' },
   ];
   const fetchFn = (async (url: unknown) => {
     const u = String(url);
