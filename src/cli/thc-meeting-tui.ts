@@ -186,10 +186,11 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         const memberView = rm.exitCode === 0 && rm.rows
           ? renderRoster(rm.rows, latestRoomId ? String(latestRoomId.msg_id ?? latestRoomId.id ?? '') : undefined)
           : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
-        // 首绘=历史恢复面零 [新]（§1512 seen 全局单集——全量入集后增量只对真新到信）
-        out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows)}\n${memberView}`);
+        // 首绘=历史恢复面零 [新]（§1512 seen 全局单集）·§1550 视角 opts（caller+readCursors 定向收敛）
+        const viewOpts = { caller: deps.fromSeat ?? 'ceo', readCursors: rm.rows ? new Map(rm.rows.map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined };
+        out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, undefined, undefined, viewOpts)}\n${memberView}`);
       } else {
-        const increment = renderNewRows(viewRows, seen);
+        const increment = renderNewRows(viewRows, seen, undefined, { caller: deps.fromSeat ?? 'ceo', readCursors: new Set(rm.rows ?? []).size ? new Map((rm.rows ?? []).map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined });
         if (increment) { out(increment); rl.prompt(); }   // 0.9.13 件三：追加点 ❯ 重绘（输入面不断流·CEO 复测锚）
       }
       for (const row of viewRows) { const k = keyOf(row); if (k) seen.add(k); }
@@ -214,7 +215,9 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     if (!m.ok) out(`〔拒〕${m.reason}`);
     else {
       void runMeetingAction(m.action, deps).then((r) => {
-        out(r.output);   // 发送回显一行（append-only·门判据①）
+        // §1550 件②：已发送行=状态类暗色（系统回执=机器记账非正文·§1544 件②准则套用零新增语义）
+        const isReceipt = r.output.startsWith('已发送') || r.output.startsWith('已裁') || r.output.startsWith('流转');
+        out(isReceipt ? `${C_GRAY}${r.output}${C_RESET}` : r.output);
         // §1508：发送成功后 msg_id 预 seen——下拍 poll 零流内追加（回显即显形·旧屏零重绘）
         const mid = r.exitCode === 0 && m.action.action === 'send' ? (r.doc?.message as MessageRow | undefined)?.msg_id : undefined;
         if (mid) seen.add(String(mid));

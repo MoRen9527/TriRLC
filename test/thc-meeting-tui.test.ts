@@ -416,3 +416,50 @@ test('TT-M2 dim 层级断言（§1544 件②合成面）：正文正常前景+�
   // @语义零稀释：渲染面零 @ 加注（@保留点名 §1486——mapNaturalToAction 照守零动）
   assert.ok(!all.includes('@ceo>'), '渲染面零 @ 前缀（身份> 形·@语义零稀释照守）');
 });
+
+// ── 0.9.16 三件随铸（§1550 r2 卷照卷·两档亮度封顶）──
+
+test('TT-N1 定向信三视图（§1550 件①）：当事人全卡/无关席一行知悉/已读态+零正文摘录', () => {
+  const now = Date.now();
+  const rows = [
+    { msg_id: 't1', from_seat: 'ceo', to_seat: 'c-duty-coo', kind: 'chat', subject: '定向给 coo 的信', body: '正文细节', created_at: new Date().toISOString() },
+    { msg_id: 't2', from_seat: 'm-cos', to_seat: 'room', kind: 'chat', subject: 'room 广播照守', created_at: now && new Date().toISOString() },
+  ];
+  // 无关席视角（caller=m-cos——t1 双非当事人→暗一行·零正文摘录）
+  const vCos = renderMessages(rows, undefined, now, { caller: 'm-cos', readCursors: new Map() });
+  assert.match(vCos, /\x1b\[2m· ceo→c-duty-coo 已发送\x1b\[0m/, '无关席=暗一行知悉态（零正文摘录）');
+  assert.ok(!vCos.includes('正文细节'), '无关席零正文（最小知情照守）');
+  assert.match(vCos, /room 广播照守/, 'room 信全卡照守（广播模型零收敛·正文词判——seatColor 染夹层）');
+  // 当事人视角（caller=c-duty-coo=t1 的 to→全卡照旧）
+  const vCoo = renderMessages(rows, undefined, now, { caller: 'c-duty-coo', readCursors: new Map() });
+  assert.match(vCoo, /正文细节/, '当事人全卡（正文细节在·to 席视角照守）');
+  assert.ok(!vCoo.includes('· ceo→c-duty-coo'), '当事人零暗行收敛（全卡照守）');
+  // 已读态（to 席游标≥t1→行显已读）
+  const vRead = renderMessages(rows, undefined, now, { caller: 'm-cos', readCursors: new Map([['c-duty-coo', 't1']]) });
+  assert.match(vRead, /· ceo→c-duty-coo 已读\x1b\[0m/, '已读态行显（§1537 同族暗色·零逐信）');
+});
+
+test('TT-N2 引用行换行+暗色序列（§1550 件③）：re: 行暗→换行→席> 正文正常色', () => {
+  const rows = [
+    { msg_id: 'r1', from_seat: 'c-duty-cos', to_seat: 'room', kind: 'chat', subject: 're: @m-cos #CV-405', body: '应答正文', created_at: new Date().toISOString() },
+  ];
+  const all = renderMessages(rows);
+  const lines = all.split('\n');
+  assert.match(lines[0]!, /\x1b\[2mre: @m-cos #CV-405\x1b\[0m/, '引用行首=暗色（re: 前缀记号自标识照守）');
+  assert.match(lines[1]!, /\x1b\[\d\dm?c-duty-cos\x1b\[0m> 应答正文/, '换行后席> 正文（正常色·与引用行分层）');
+});
+
+test('TT-N3 两档亮度审计（§1550 总纲）：全件亮度清单零三档——内容亮/非内容暗（GRAY+DIM=暗档）', () => {
+  const now = Date.now();
+  const rows = [
+    { msg_id: 'a1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '**亮正文**', created_at: new Date().toISOString() },
+    { msg_id: 'a2', from_seat: 'm-cos', to_seat: 'c-duty-coo', kind: 'chat', subject: '定向', created_at: new Date().toISOString() },
+  ];
+  const all = renderMessages(rows, undefined, now, { caller: 'm-cos', readCursors: new Map() });
+  // 暗档=C_GRAY(\x1b[90m)+C_DIM(\x1b[2m)+C_RESET 复位——亮档=正常/seatColor/黄绿状态色/bold
+  // 零三档=零中间亮度码（90~97 系外零新增暗色·零 \x1b[2;3 复合形）
+  const codes = [...new Set((all.match(/\x1b\[[0-9;]*m/g) ?? []))];
+  const allowed = new Set(['\x1b[33m', '\x1b[32m', '\x1b[2m', '\x1b[90m', '\x1b[1m', '\x1b[22m', '\x1b[0m', '\x1b[36m', '\x1b[35m', '\x1b[34m', '\x1b[31m', '\x1b[37m']);
+  for (const c of codes) assert.ok(allowed.has(c), `色码白名单内（两档封顶·零三档——零外码 ${JSON.stringify(c)}）`);
+  assert.ok(codes.includes('\x1b[90m') || codes.includes('\x1b[2m'), '暗档在（非内容归暗）');
+});

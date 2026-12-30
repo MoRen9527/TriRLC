@@ -284,23 +284,49 @@ export function renderMarkdownAnsi(content: string): string {
   }
 }
 
-export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: number = Date.now()): string {
+/** §1550 件①②渲染视角 options（向后兼容缺省形）：caller=本席（定向信当事人判）·
+ *  readCursors=席→游标 map（已读态行判——§1537 同族暗色·零逐信）。 */
+export interface RenderViewOptions {
+  caller?: string;
+  readCursors?: Map<string, string>;
+}
+
+export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: number = Date.now(), opts?: RenderViewOptions): string {
   const live = rows.filter((r) => !isSmokeTitle(r.subject) && !isTestKind(r.kind));   // §1506：kind∈{smoke,test} 滤随扩
   if (!live.length) return '（消息流空·0 条）';
+  const caller = opts?.caller ?? '';
+  const cursors = opts?.readCursors;
   const renderOne = (r: MessageRow): string => {
     const id = String(r.msg_id ?? r.id ?? '?');
     const state = String(r.state ?? 'pending');
     const fresh = seen && !seen.has(id) ? ' [新]' : '';
-    // §1544 件③：发言行=「身份> 消息正文」（首行人话——零 ● 形零 re: 头行零 @ 前缀——@保留
-    // 点名语义 §1486 零稀释）·from per-seat 色染+正文正常前景零色包裹（§1544 件②正文亮）
     const from = String(r.from_seat ?? '?');
-    const bodyMd = renderMarkdownAnsi(String(r.subject ?? '') + (r.body ? '\n' + String(r.body) : ''));
+    const to = String(r.to_seat ?? '?');
+    // §1550 件①：定向信（to 非空≠room）非当事人（from≠caller 且 to≠caller）视图收敛=
+    // 一行暗色知悉态 `· from→to 已发送/已读`（最小知情零正文摘录——当事人全卡照守；
+    // 密度面与 §1506 准入上墙面两层零冲突照守）。已读态=to 席游标≥该信 msg_id（字典序
+    // =时间序照守·§1537 同族暗色零逐信）。零点击展开（细节走 journal 审计面 §1508）。
+    if (caller && to !== 'room' && from !== caller && to !== caller) {
+      const toCursor = cursors?.get(to) ?? '';
+      const readFace = toCursor && id <= toCursor ? '已读' : '已发送';
+      return `${C_DIM}· ${from}→${to} ${readFace}${C_RESET}`;
+    }
+    // §1550 件③：引用回显行（subject=re: 前缀·daemon 回信形）=状态类——换行分离+暗色
+    // （保持 re: 前缀记号自标识·与 §1544 件③信卡自身头行已废两物分清照卷）——
+    // 序列=`re: @席 #msg_id`（暗色）→换行→`席> 正文`（正常色）
+    const subjectRaw = String(r.subject ?? '');
+    const bodyRaw = r.body ? String(r.body) : '';
+    if (subjectRaw.startsWith('re:')) {
+      const quoteFace = `${C_DIM}${subjectRaw}${C_RESET}${fresh}`;
+      const bodyFace = bodyRaw ? renderMarkdownAnsi(bodyRaw) : '';
+      const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
+      return `${quoteFace}\n${seatColor(from)}${from}${C_RESET}> ${bodyFace}${meta}`;
+    }
+    // §1544 三件形（身份> 正文·dim 尾注——0.9.15 照卷零回退）
+    const bodyMd = renderMarkdownAnsi(subjectRaw + (bodyRaw ? '\n' + bodyRaw : ''));
     const mdLines = bodyMd.split('\n');
     const head = `${seatColor(from)}${from}${C_RESET}> ${mdLines[0] ?? ''}${fresh}`;
-    // 正文续行（markdown 渲染行原样·若有）
     const rest = mdLines.length > 1 ? '\n' + mdLines.slice(1).join('\n') : '';
-    // §1544 件②：元信息 dim 尾注（#id·state·HH:MM——机器账在尾注·msg_id 引用锚零去尾照守
-    // ·pending 在途可见 dim 化保留照 §1408·dim 集=C_DIM 暗形——正文亮元信息暗）
     const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
     return `${head}${rest}${meta}`;
   };
@@ -330,13 +356,13 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
 /** 新到行增量渲染（§1508 第五件·append-only 拆形）：seen diff 新到行块（照 renderMessages 单信块形
  *  +自然日界分段+质感全链）·旧行零触（历史段首绘后零重绘·门判据③）·空新到=零出（空串零打印）。
  *  同信零二次显（seen 语义保持·门判据②）——seen.add 后下拍零出。 */
-export function renderNewRows(rows: MessageRow[], seen?: Set<string>, now: number = Date.now()): string {
+export function renderNewRows(rows: MessageRow[], seen?: Set<string>, now: number = Date.now(), opts?: RenderViewOptions): string {
   const freshRows = rows.filter((r) => {
     const id = String(r.msg_id ?? r.id ?? '');
     return !id || !seen?.has(id);
   });
   if (!freshRows.length) return '';
-  return renderMessages(freshRows, new Set<string>(), now);   // 新到=全 [新] 标注
+  return renderMessages(freshRows, new Set<string>(), now, opts);   // 新到=全 [新] 标注·视角 opts 透传（§1550）
 }
 
 /** HH:MM 渲染（created_at ISO→本地时；无值/非法=本地 now/--:--）。 */

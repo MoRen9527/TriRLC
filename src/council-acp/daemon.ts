@@ -155,7 +155,7 @@ export async function runCouncilPollOnce(
             from_seat: cfg.feedSeat,
             to_seat: 'room',
             kind: 'chat',
-            subject: `re: ${msg.subject}`.slice(0, 120),
+            subject: `re: @${msg.from} #${msg.msgId}`.slice(0, 120),   // §1550 件③：引用行记号（暗色降档消费面·re: 前缀自标识）
             body: reply.text,
             refs: { reply_to: msg.msgId, via: 'council-acp' },
           }),
