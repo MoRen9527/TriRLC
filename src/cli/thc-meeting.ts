@@ -639,3 +639,23 @@ export function mapNaturalToAction(
   }
   return parseMeetingArgs(['--title', t.slice(0, 180), '--to', 'room']);
 }
+
+// ── §1558 拍③流式 chunk 逐显渲染器形（chunk 源接线随 daemon chunk 推实装·渲染器形预铸白盒照守）──
+
+/** 流式 chunk 状态（同 msg_id chunk 缓冲拼接——行内增长基元）。 */
+export interface ChunkStreamState { msgId: string; buffer: string; from: string }
+
+/** chunk 追加（同 msg_id 缓冲拼接·零重绘旧行基元——append-only 行内增长照守）。 */
+export function chunkStreamAppend(state: ChunkStreamState, delta: string): ChunkStreamState {
+  return { msgId: state.msgId, from: state.from, buffer: state.buffer + delta };
+}
+
+/** 活行指示形（\r 重绘消费面·零入史零落 seen/journal——流式活动指示照守）。 */
+export function renderChunkLive(state: ChunkStreamState): string {
+  return `${C_DIM}· daemon> ${state.buffer}${C_RESET}`;
+}
+
+/** 定稿形（chunk 终=stopReason 达→身份> 形 append-only 落史——活行零污染照守）。 */
+export function renderChunkFinal(state: ChunkStreamState): string {
+  return `${seatColor(state.from)}${state.from}${C_RESET}> ${state.buffer}`;
+}

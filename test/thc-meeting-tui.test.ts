@@ -463,3 +463,31 @@ test('TT-N3 两档亮度审计（§1550 总纲）：全件亮度清单零三档�
   for (const c of codes) assert.ok(allowed.has(c), `色码白名单内（两档封顶·零三档——零外码 ${JSON.stringify(c)}）`);
   assert.ok(codes.includes('\x1b[90m') || codes.includes('\x1b[2m'), '暗档在（非内容归暗）');
 });
+
+// ── §1558 拍③随铸（TUI ws 订阅+流式 chunk 渲染器形）──
+
+test('TT-W1 TUI ws 订阅通道零配零破（THC_TUI_COUNCIL_WS_URL 零配=poll 照守零硬编码同族）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  assert.ok(src.includes("process.env.THC_TUI_COUNCIL_WS_URL ?? ''"), 'ws 通道 env 判据在（零配=poll 照守零硬编码同族）');
+  assert.ok(src.includes('renderNewRows([ev.message], seen)'), 'ws 推→增量管道直喂（seen 同集·renderNewRows append-only 照守）');
+  assert.ok(src.includes('〔ws〕订阅通道开'), '通道开系统行在（暗色系统行照守）');
+});
+
+test('TT-W2 chunk 逐显渲染器形（§1558 拍③·行内增长+append-only 语义保持）', async () => {
+  const { chunkStreamAppend, renderChunkLive, renderChunkFinal } = await import('../src/cli/thc-meeting.js');
+  // chunk 追加=缓冲拼接（同 msg_id 行内增长基元·零重绘旧行）
+  let st = { msgId: 'CV-1', from: 'c-duty-cos', buffer: '' };
+  st = chunkStreamAppend(st, '收到');
+  st = chunkStreamAppend(st, '·这就');
+  st = chunkStreamAppend(st, '办');
+  assert.equal(st.buffer, '收到·这就办', 'chunk 缓冲拼接（行内增长）');
+  // 活行指示形（dim·零入史零落 seen——流式活动指示照守）
+  const live = renderChunkLive(st);
+  assert.match(live, /\x1b\[2m· daemon> 收到·这就办/, '活行指示形 dim');
+  // 定稿=身份> 形 append-only 落史（活行零污染照守）
+  const final = renderChunkFinal(st);
+  assert.match(final, /\x1b\[\d\dm?c-duty-cos\x1b\[0m> 收到·这就办/, '定稿=身份> 形（append-only 落史·活行零污染）');
+  // append-only 语义保持断言：定稿后 buffer 面不重排（chunk 序=拼接序零重绘旧行）
+  assert.equal(final.includes('收到·这就办'), true, 'chunk 序保持（拼接序零重排）');
+});

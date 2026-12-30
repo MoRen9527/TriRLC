@@ -17,6 +17,7 @@
 // memberChangeLines 纯函数白盒；readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例·
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
+import net from 'node:net';
 import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
@@ -232,6 +233,62 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
 
   await draw();
   rl.prompt();
+  // §1558 拍③：TUI ws 订阅通道（THC_TUI_COUNCIL_WS_URL env·零配=poll 照役零破零硬编码同族——
+  // ws 推 council_message 事件→增量管道直喂（seen 同集去重·renderNewRows 形照守·append-only 语义保持）
+  const tuiWsUrl = process.env.THC_TUI_COUNCIL_WS_URL ?? '';
+  if (tuiWsUrl) {
+    const u = new URL(tuiWsUrl);
+    let wsRetry = 0;
+    let wsOn = false;
+    const tuiWsConnect = (): void => {
+      const key = Buffer.from(String(Date.now())).toString('base64');
+      const sock = net.connect(Number(u.port || 80), u.hostname, () => {
+        sock.write(`GET ${u.pathname || '/v1/council/ws'} HTTP/1.1\r\nHost: ${u.hostname}:${u.port || 80}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+      });
+      let buf = Buffer.alloc(0);
+      sock.on('data', (c: Buffer) => {
+        buf = Buffer.concat([buf, c]);
+        if (!wsOn) {
+          const headEnd = buf.indexOf('\r\n\r\n');
+          if (headEnd < 0) return;
+          const head = buf.subarray(0, headEnd).toString('latin1');
+          if (!head.includes(' 101 ')) { sock.destroy(); return; }
+          wsOn = true; wsRetry = 0;
+          buf = buf.subarray(headEnd + 4);
+          out(`${C_GRAY}〔ws〕订阅通道开（直连级即时感·poll 兜底并存）${C_RESET}`);
+        }
+        for (;;) {
+          if (buf.length < 2) break;
+          let len = buf[1]! & 0x7f;
+          let off = 2;
+          if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
+          if (buf.length < off + len) break;
+          if ((buf[0]! & 0x0f) === 0x1) {
+            try {
+              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown> };
+              if (ev.type === 'council_message' && ev.message) {
+                const id = String(ev.message.msg_id ?? ev.message.id ?? '');
+                if (id && !seen.has(id)) {
+                  const increment = renderNewRows([ev.message], seen);   // seen 同集去重·append-only 语义保持（旧行零触·新到行流尾追加）
+                  if (increment) { out(increment); rl.prompt(); }
+                  seen.add(id);
+                }
+              }
+            } catch { /* 非法事件零炸照守 */ }
+          }
+          buf = buf.subarray(off + len);
+        }
+      });
+      sock.on('error', () => { /* error 面=close 接管 */ });
+      sock.on('close', () => {
+        wsOn = false;
+        const wait = Math.min(2000 * 2 ** wsRetry, 60_000);
+        wsRetry++;
+        setTimeout(tuiWsConnect, wait);
+      });
+    };
+    tuiWsConnect();
+  }
   // 循环壳交还 readline/事件环——EOF（Ctrl-D）或 /quit 触发 close 后本 Promise 随进程面收敛
   return new Promise<MeetingCliResult>((resolve) => {
     process.stdin.once('end', () => resolve({ exitCode: 0, output: 'meeting TUI 退出' }));
