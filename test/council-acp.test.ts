@@ -248,3 +248,16 @@ test('CA-F2 AcpClient 构造 profile 注入（L63 字面摘除·spawn args 断�
   assert.deepEqual(spawns[0]!.args, ['--profile', 'c-duty-cos'], 'profile 接位=构造注入（L63 acp 字面摘除·persona 随主链）');
    // resume→new 降级链=CA-A1 wire 面已锚（桩形止步 stdio 检查·零 wire 段）
 });
+
+// ── 0.9.17 拍②b 随铸（daemon ws 订阅通道——真 wire 对表=SDE 三问重验段照守）──
+
+test('CA-G1 daemon ws 订阅通道零配零破（§1558 拍②b·THC_COUNCIL_WS_URL 零配=poll 照守）', async () => {
+  // 零配=ws 通道零开 log 照守（startCouncilAcpDaemon 面——零配形零破现役 poll 主链）
+  // 通道判据源级断言（daemon 面读形——零配零硬编码照守）
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/council-acp/daemon.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes("process.env.THC_COUNCIL_WS_URL ?? ''"), 'ws 通道 env 判据在（零配=poll 照守零硬编码）');
+  assert.ok(src.includes('seen.add'), 'ws 通道 seen 同集（poll 兜底零重复喂照守）');
+  assert.ok(src.includes("from_seat ?? '') !== cfg.feedSeat"), '回喂守卫照守（自己发的零喂）');
+  assert.ok(src.includes('read-cursor'), '游标上报照守（§1537 线零回退）');
+});

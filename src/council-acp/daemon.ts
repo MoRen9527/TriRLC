@@ -8,6 +8,7 @@
 // kind='chat'——0.9.6 群聊协议照守）。
 // 守护生命周期：断线重连+指数退避（兜底三律 env 配置化·零码内硬编码）。
 // 测试面：runCouncilPollOnce 单拍纯函数族（轮询/滤/喂/回收四段注入缝）——白盒三族照 §1530。
+import net from 'node:net';
 import { AcpClient, parseSeatBinding, type SeatBinding, type FeedMessage } from './acp-client.js';
 import { DEFAULT_KNOWN_SEATS } from '../cli/thc-meeting.js';
 
@@ -209,6 +210,69 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
   timer.unref?.();
   await tick();
   log(`〔council-acp〕守护就绪（poll ${cfg.pollMs}ms·feedSeat=${cfg.feedSeat}→${dshSession}）`);
+  // §1558 拍②b：ws 订阅通道（THC_COUNCIL_WS_URL env·零配=poll 照役零破——ws 推 council_message 事件→seen 去重→喂入面直喂·断线重连退避照守）
+  const wsUrl = process.env.THC_COUNCIL_WS_URL ?? '';
+  if (wsUrl) {
+    const u = new URL(wsUrl);
+    let wsRetry = 0;
+    const wsConnect = (): void => {
+      const key = Buffer.from(String(Date.now())).toString('base64');
+      const sock = net.connect(Number(u.port || 80), u.hostname, () => {
+        sock.write(`GET ${u.pathname || '/v1/council/ws'} HTTP/1.1\r\nHost: ${u.hostname}:${u.port || 80}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+        log(`〔council-acp〕ws 握手发（${wsUrl}）`);
+      });
+      let buf = Buffer.alloc(0);
+      let wsOn = false;
+      sock.on('data', (c: Buffer) => {
+        buf = Buffer.concat([buf, c]);
+        if (!wsOn) {
+          const headEnd = buf.indexOf('\r\n\r\n');
+          if (headEnd < 0) return;
+          const head = buf.subarray(0, headEnd).toString('latin1');
+          if (!head.includes(' 101 ')) { log(`〔council-acp〕ws 握手拒——退避重连`); sock.destroy(); return; }
+          wsOn = true; wsRetry = 0;
+          buf = buf.subarray(headEnd + 4);
+          log(`〔council-acp〕ws 订阅通道开（poll 兜底并存照守）`);
+        }
+        // server 帧（零掩码·126 扩展形——RFC6455 解码照 ws.ts 同族）
+        for (;;) {
+          if (buf.length < 2) break;
+          let len = buf[1]! & 0x7f;
+          let off = 2;
+          if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
+          if (buf.length < off + len) break;
+          if ((buf[0]! & 0x0f) === 0x1) {
+            try {
+              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown> };
+              if (ev.type === 'council_message' && ev.message) {
+                const m = ev.message;
+                const id = String(m.msg_id ?? m.id ?? '');
+                if (id && !seen.has(id) && String(m.from_seat ?? '') !== cfg.feedSeat) {
+                  seen.add(id);   // ws 通道 seen 同集（poll 兜底零重复喂）
+                  void client.prompt({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: String(m.subject ?? ''), body: m.body === undefined || m.body === null ? undefined : String(m.body) }).then((reply) => {
+                    if (reply.text.trim()) {
+                      const base = cfg.baseUrl.replace(/\/$/, '');
+                      void fetch(`${base}/v1/council/messages`, { method: 'POST', headers: councilHeaders(cfg), body: JSON.stringify({ from_seat: cfg.feedSeat, to_seat: 'room', kind: 'chat', subject: `re: @${String(m.from_seat ?? '?')} #${id}`.slice(0, 120), body: reply.text, refs: { reply_to: id, via: 'council-acp-ws' } }) }).catch(() => {});
+                    }
+                  }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));
+                }
+              }
+            } catch { /* 非法事件零炸照守 */ }
+          }
+          buf = buf.subarray(off + len);
+        }
+      });
+      sock.on('error', () => { /* error 面=close 接管 */ });
+      sock.on('close', () => {
+        wsOn = false;
+        const wait = Math.min(cfg.retryMs * 2 ** wsRetry, 60_000);
+        wsRetry++;
+        log(`〔council-acp〕ws 断——${wait}ms 后重连（第 ${wsRetry} 拍）`);
+        setTimeout(wsConnect, wait);
+      });
+    };
+    wsConnect();
+  } else log(`〔council-acp〕THC_COUNCIL_WS_URL 零配=ws 通道零开（poll 兜底照守·零硬编码）`);
   // 常驻（守护形·进程退出=SDE systemd 面管）
   await new Promise<void>(() => { /* 常驻 */ });
 }
