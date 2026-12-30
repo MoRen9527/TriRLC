@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 import { seatColor, C_WHITE, isTestKind, renderNewRows, renderMarkdownAnsi } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
@@ -490,4 +490,42 @@ test('TT-W2 chunk 逐显渲染器形（§1558 拍③·行内增长+append-only �
   assert.match(final, /\x1b\[\d\dm?c-duty-cos\x1b\[0m> 收到·这就办/, '定稿=身份> 形（append-only 落史·活行零污染）');
   // append-only 语义保持断言：定稿后 buffer 面不重排（chunk 序=拼接序零重绘旧行）
   assert.equal(final.includes('收到·这就办'), true, 'chunk 序保持（拼接序零重排）');
+});
+
+// ── TT-W2 §1597 断网恢复 UX 族（①转换提示态机+②连败节流+③文案更新）──
+
+test('TT-W2a pollFlowState 四态转换：ok→ok 零提示/ok→fail 首拍/fail→fail 节流计/fail→ok 恢复+清零', () => {
+  // ok→ok：零提示零噪声
+  assert.deepEqual(pollFlowState(true, 0, true), { announce: 'none', lastPollOk: true, failCount: 0 }, 'ok→ok 零提示');
+  // ok→fail：首拍打印一次
+  const f1 = pollFlowState(true, 0, false);
+  assert.equal(f1.announce, 'first-fail', '首败=first-fail');
+  assert.equal(f1.failCount, 1, '计数起 1');
+  // fail→fail 连败：静默拍+每 POLL_FAIL_REPORT_EVERY 拍一报
+  const f2 = pollFlowState(false, 1, false);
+  assert.equal(f2.announce, 'none', '连败第 2 拍静默');
+  assert.equal(f2.failCount, 2, '计数累 2');
+  const f12 = pollFlowState(false, 11, false);
+  assert.equal(f12.announce, 'throttled', '第 12 拍=throttled 轻量计数一报');
+  assert.equal(f12.failCount, 12, '节流步长=POLL_FAIL_REPORT_EVERY');
+  const f24 = pollFlowState(false, 23, false);
+  assert.equal(f24.announce, 'throttled', '第 24 拍再报（步长周期）');
+  // fail→ok：恢复转换+计数清零
+  const rec = pollFlowState(false, 25, true);
+  assert.equal(rec.announce, 'recovered', '恢复=recovered 转换提示');
+  assert.equal(rec.failCount, 0, '计数清零');
+  assert.equal(rec.lastPollOk, true, '态复位 ok');
+});
+
+test('TT-W2b ③文案更新：unreachable 降级态=0.9.18 拍③在役形（ws 订阅 env 零配词面·旧「ws 二期候窗」摘除）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url), 'utf8');
+  assert.ok(!src.includes('ws 二期候窗'), '旧文案词面全摘（§1597 ③）');
+  assert.ok(src.includes('THC_TUI_COUNCIL_WS_URL 零配=poll 照役'), '在役形词面在（L236 实锚同步照令）');
+  // 活值断言：fetchFn throw→pollMessages unreachable 输出面
+  const dead = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+  const r = await pollMessages({ fetchFn: dead, token: 't' });
+  assert.equal(r.exitCode, 3, '降级态 exit 3 照守');
+  assert.ok(r.output.includes('THC_TUI_COUNCIL_WS_URL'), '降级文案含 ws 订阅在役指引（自动续语义如实呈）');
+  assert.ok(r.output.includes('自动续'), '自动续词面（poll 循环已在零改如实注）');
 });

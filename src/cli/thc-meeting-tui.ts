@@ -111,9 +111,32 @@ export async function pollMessages(deps: MeetingCliDeps): Promise<PollResult> {
   } catch (e) {
     return {
       exitCode: 3,
-      output: `TCOS unreachable (${e instanceof Error ? e.name : 'Error'})——轮询降级态·继续（ws 二期候窗）`,
+      output: `TCOS unreachable (${e instanceof Error ? e.name : 'Error'})——轮询降级态·自动续（ws 订阅 THC_TUI_COUNCIL_WS_URL 零配=poll 照役·§1597 ③文案更新：0.9.18 拍③在役形）`,
     };
   }
+}
+
+/** §1597 断网恢复 UX 状态机（纯函数白盒形——poll 流转换提示+连败节流四态：
+ *  ok→ok=零提示零噪声·ok→fail=首拍打印一次·fail→fail=轻量计数节流〔每 REPORT_EVERY 拍一报〕·
+ *  fail→ok=「连接已恢复」转换提示+计数清零。自动重连语义零改（poll 循环已在——本件=UX 转换提示件
+ *  非重连机制件·如实呈 CEO 面）。节流步长=UI 常量非兜底值面（12 拍≈1min@5s poll·非 env 配置域）。 */
+export const POLL_FAIL_REPORT_EVERY = 12;
+
+export interface PollFlowState {
+  announce: 'none' | 'recovered' | 'first-fail' | 'throttled';
+  lastPollOk: boolean;
+  failCount: number;
+}
+
+export function pollFlowState(prevOk: boolean, prevFailCount: number, pollOk: boolean): PollFlowState {
+  if (pollOk) {
+    if (!prevOk) return { announce: 'recovered', lastPollOk: true, failCount: 0 };   // fail→ok：转换提示+计数清零
+    return { announce: 'none', lastPollOk: true, failCount: 0 };                     // ok→ok：零提示零噪声
+  }
+  const failCount = prevFailCount + 1;
+  if (prevOk) return { announce: 'first-fail', lastPollOk: false, failCount };      // ok→fail：首拍打印一次
+  if (failCount % POLL_FAIL_REPORT_EVERY === 0) return { announce: 'throttled', lastPollOk: false, failCount };   // fail→fail：轻量计数节流
+  return { announce: 'none', lastPollOk: false, failCount };                        // 连败静默拍
 }
 
 /** 轮询间隔解析（env THC_MEETING_POLL_MS·缺省 5000·显式恒覆盖·非法落缺省·下限 1s 防打爆）。 */
@@ -161,6 +184,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   const prevSeats = new Set<string>();
   let memberInit = false;
   let firstDraw = true;
+  let lastPollOk = true;   // §1597 ①：断网恢复 UX 态（pollFlowState 纯函数消费面）
+  let pollFailCount = 0;
   const draw = async (): Promise<void> => {
     const [r, rm] = await Promise.all([
       pollMessages(deps),
@@ -176,6 +201,11 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       memberInit = true;
     }
     if (r.exitCode === 0 && r.rows) {
+      // §1597 ①：失败→恢复转换提示（连败 N 拍后成功=「连接已恢复」一行·成功→成功零提示零噪声照守）
+      const flow = pollFlowState(lastPollOk, pollFailCount, true);
+      lastPollOk = flow.lastPollOk;
+      pollFailCount = flow.failCount;
+      if (flow.announce === 'recovered') { out(`${C_GRAY}〔消息流〕连接已恢复（中断 ${flow.failCount} 拍后自动续）${C_RESET}`); rl.prompt(); }
       // §1426 键修：服务端行主键=msg_id（id=过渡兜底）——防自造键假读数
       const keyOf = (row: MessageRow): string => String(row.msg_id ?? row.id ?? '');
       // §1504 件一+§1506 第四件：群聊语义视图滤（to∈{room,caller} ∧ from∈名录——caller=本席 fromSeat·名录=运行时缓存零硬编码）
@@ -197,7 +227,12 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       for (const row of viewRows) { const k = keyOf(row); if (k) seen.add(k); }
       firstDraw = false;
     } else {
-      out(`〔消息流〕轮询失败（exit ${r.exitCode}）·${r.output.slice(0, 120)}`);
+      // §1597 ②：连败节流——首拍打印一次·后续静默·每 POLL_FAIL_REPORT_EVERY 拍轻量计数一报（CEO 刷屏痛点直治）
+      const flow = pollFlowState(lastPollOk, pollFailCount, false);
+      lastPollOk = flow.lastPollOk;
+      pollFailCount = flow.failCount;
+      if (flow.announce === 'first-fail') out(`〔消息流〕轮询失败（exit ${r.exitCode}）·${r.output.slice(0, 120)}`);
+      else if (flow.announce === 'throttled') out(`${C_GRAY}〔消息流〕已失败 ${flow.failCount} 拍（恢复后自动续·零逐拍刷屏）${C_RESET}`);
     }
   };
 
