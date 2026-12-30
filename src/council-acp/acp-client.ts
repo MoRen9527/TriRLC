@@ -38,7 +38,9 @@ export interface AgentReply {
 /** 进程 spawn 注入缝（白盒面·缺省 node:child_process spawn）。 */
 export type SpawnFn = (command: string, args: string[], opts?: { stdio?: string[] }) => ChildProcess;
 
-/** ACP 客户端（单连接·单席段——守护面双席=两实例）。 */
+/** ACP 客户端（单连接·单席段——守护面双席=两实例）。
+ *  §1558 件一 profile 接位修：profile 构造参（缺省「acp」零硬编码兜底照守——BINDING 两元
+ *  右值注入 per-seat profile——c-duty persona 随主链生效·身份/人格合一·「acp」字面摘除）。 */
 export class AcpClient {
   private proc: ChildProcess | null = null;
   private nextId = 1;
@@ -53,6 +55,7 @@ export class AcpClient {
   constructor(
     private readonly bin: string,
     private readonly cwd: string,
+    private readonly profile: string = 'acp',
     private readonly spawnFn: SpawnFn = spawn as unknown as SpawnFn,
   ) {}
 
@@ -60,7 +63,7 @@ export class AcpClient {
   async connect(sessionName: string): Promise<string> {
     this.state = 'connecting';
     try {
-      this.proc = this.spawnFn(this.bin, ['--profile', 'acp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      this.proc = this.spawnFn(this.bin, ['--profile', this.profile], { stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) {
       this.state = 'closed';
       throw new Error(`acp spawn 失败 (${e instanceof Error ? e.message : 'Error'})——dsh bin 路径候查`);
@@ -184,11 +187,24 @@ export class AcpClient {
 }
 
 /** 席段名解析（COUNCIL_SEAT_BINDING env 形——「c-duty-cos:r-duty-cos,c-duty-coo:r-duty-coo」映射·零硬编码·缺省空=零绑定零喂入如实守）。 */
-export function parseSeatBinding(env: string | undefined): Map<string, string> {
-  const m = new Map<string, string>();
+/** 席段绑定解析（COUNCIL_SEAT_BINDING env 形——§1558 件一两元扩展）：
+ *  新形三段 `council-seat:profile:cwd`（per-seat profile+工作区——c-duty persona 随主链生效·身份/人格合一）
+ *  ·旧形两段 `council-seat:session`（回退 profile=「acp」缺省零硬编码兜底照守·cwd 空）。
+ *  零硬编码·缺省空=零绑定零喂入如实守。 */
+export interface SeatBinding {
+  profile: string;
+  cwd: string;
+  session: string;
+}
+
+export function parseSeatBinding(env: string | undefined): Map<string, SeatBinding> {
+  const m = new Map<string, SeatBinding>();
   for (const pair of (env ?? '').split(',')) {
-    const [council, dsh] = pair.split(':').map((s) => s.trim());
-    if (council && dsh) m.set(council, dsh);
+    const parts = pair.split(':').map((s) => s.trim());
+    const [council, a, b] = parts;
+    if (!council || !a) continue;
+    if (parts.length >= 3) m.set(council, { profile: a, cwd: b ?? '', session: a });   // 两元新形：profile+cwd（session=profile 名·TOS cwd 组织段）
+    else m.set(council, { profile: 'acp', cwd: '', session: a });                      // 旧形回退：session 名+profile 缺省「acp」零硬编码兜底
   }
   return m;
 }

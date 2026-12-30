@@ -8,7 +8,7 @@
 // kind='chat'——0.9.6 群聊协议照守）。
 // 守护生命周期：断线重连+指数退避（兜底三律 env 配置化·零码内硬编码）。
 // 测试面：runCouncilPollOnce 单拍纯函数族（轮询/滤/喂/回收四段注入缝）——白盒三族照 §1530。
-import { AcpClient, parseSeatBinding, type FeedMessage } from './acp-client.js';
+import { AcpClient, parseSeatBinding, type SeatBinding, type FeedMessage } from './acp-client.js';
 import { DEFAULT_KNOWN_SEATS } from '../cli/thc-meeting.js';
 
 /** 守护配置（env 形·零硬编码照守——缺省保守小值·显式恒覆盖·非法落缺省）。 */
@@ -21,8 +21,8 @@ export interface CouncilAcpConfig {
   callerSeat: string;
   /** 本守护喂入的 council 身份（from=回收 POST 面·缺省 c-duty-cos）。 */
   feedSeat: string;
-  /** council 身份→河源 dsh 会话段映射（COUNCIL_SEAT_BINDING 拆形）。 */
-  seatBinding: Map<string, string>;
+  /** council 身份→(profile, cwd/session) 两元映射（§1558 件一·COUNCIL_SEAT_BINDING 拆形）。 */
+  seatBinding: Map<string, SeatBinding>;
   /** dsh 可执行路径（spawn 对端·缺省 'dsh'——河源装设位 SDE 注入）。 */
   dshBin: string;
   /** dsh 会话工作区（session resume cwd 面·缺省段自持零传=空）。 */
@@ -173,14 +173,15 @@ export async function runCouncilPollOnce(
 /** 守护主循环（双席两连接=按 feedSeat 单连接形×两实例部署——进程内单席·systemd 双 unit=SDE 面）。 */
 export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: CouncilAcpDeps = {}): Promise<void> {
   const log = deps.log ?? ((s: string): void => { console.log(s); });
-  const dshSession = cfg.seatBinding.get(cfg.feedSeat) ?? '';
-  if (!dshSession) {
+  const binding = cfg.seatBinding.get(cfg.feedSeat) ?? null;
+  if (!binding) {
     log(`〔council-acp〕COUNCIL_SEAT_BINDING 零绑定（feedSeat=${cfg.feedSeat}）——守护退出（零硬编码兜底·env 注入候查）`);
     return;
   }
+  const dshSession = binding.session;
   const seen = new Set<string>();
   let retry = 0;
-  let client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, cfg.dshCwd);
+  let client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, binding.cwd || cfg.dshCwd, binding.profile);
   // 连接态机（连/断/重连·指数退避封顶 60s）
   const ensureConnected = async (): Promise<boolean> => {
     while (true) {
@@ -194,7 +195,7 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
         log(`〔council-acp〕连接败（${e instanceof Error ? e.message : 'Error'}）——${wait}ms 后重连（第 ${retry + 1} 拍）`);
         retry++;
         await new Promise((r) => setTimeout(r, wait));
-        client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, cfg.dshCwd);   // 重连=新进程（旧 proc 已 closed）
+        client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, binding.cwd || cfg.dshCwd, binding.profile);   // 重连=新进程（旧 proc 已 closed·per-seat profile 照守）
       }
     }
   };

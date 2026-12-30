@@ -47,10 +47,11 @@ test('CA-A2 session/update 回调：agent_message_chunk 消费+机制面零消�
   assert.deepEqual(chunks, ['应答文'], '仅 agent_message_chunk 消费（thought 面机制零消费·席零噪声）');
 });
 
-test('CA-A3 parseSeatBinding env 映射（零硬编码）+零绑定守卫', () => {
+test('CA-A3 parseSeatBinding env 映射（零硬编码）+零绑定守卫（0.9.17 两元形随改）', () => {
   const m = parseSeatBinding('c-duty-cos:r-duty-cos, c-duty-coo:r-duty-coo');
-  assert.equal(m.get('c-duty-cos'), 'r-duty-cos');
-  assert.equal(m.get('c-duty-coo'), 'r-duty-coo');
+  assert.equal(m.get('c-duty-cos')?.session, 'r-duty-cos', '旧形 session 位（两元形对象值）');
+  assert.equal(m.get('c-duty-coo')?.session, 'r-duty-coo');
+  assert.equal(m.get('c-duty-cos')?.profile, 'acp', '旧形回退 profile=acp 缺省');
   assert.equal(m.size, 2);
   assert.equal(parseSeatBinding(undefined).size, 0, '缺省零绑定（零硬编码兜底·守护退出守卫）');
   assert.equal(parseSeatBinding('').size, 0);
@@ -216,4 +217,34 @@ test('CA-E1 喂入成功→read-cursor 上报（技术到达即标·fire-and-for
   assert.equal(posts.length, 1, '游标上报一拍');
   assert.match(posts[0]!.url, /read-cursor$/, '端点形');
   assert.equal((JSON.parse(posts[0]!.body ?? '{}') as Record<string, unknown>).last_received, 'f405', '游标=喂入 msg_id（轮级指针）');
+});
+
+// ── 0.9.17 件一随铸（BINDING 两元扩展+profile 接位）──
+
+test('CA-F1 parseSeatBinding 两元扩展：三段新形+两段旧形回退+零绑定守卫', () => {
+  // 新形三段：council-seat:profile:cwd（per-seat profile·persona 随主链）
+  const m = parseSeatBinding('c-duty-cos:c-duty-cos:/srv/fleet/TriRLC,c-duty-coo:c-duty-coo:/srv/fleet/TriRLC');
+  assert.equal(m.get('c-duty-cos')?.profile, 'c-duty-cos', '两元 profile 位');
+  assert.equal(m.get('c-duty-cos')?.cwd, '/srv/fleet/TriRLC', '两元 cwd 位');
+  assert.equal(m.get('c-duty-cos')?.session, 'c-duty-cos', 'session=profile 名（TOS cwd 组织段对表）');
+  // 旧形两段：回退 profile=「acp」缺省零硬编码兜底
+  const old = parseSeatBinding('c-duty-cos:r-duty-cos');
+  assert.equal(old.get('c-duty-cos')?.profile, 'acp', '旧形回退 profile=acp 缺省（零硬编码兜底照守）');
+  assert.equal(old.get('c-duty-cos')?.session, 'r-duty-cos', '旧形 session=右值照守');
+  assert.equal(parseSeatBinding(undefined).size, 0, '零绑定守卫');
+});
+
+test('CA-F2 AcpClient 构造 profile 注入（L63 字面摘除·spawn args 断言）', async () => {
+  const spawns: { bin: string; args: string[] }[] = [];
+  const fakeProc = { stdout: null, stdin: null, on: () => {}, kill: () => {} } as unknown as import('node:child_process').ChildProcess;
+  const spawnFn = ((bin: string, args: string[]) => {
+    spawns.push({ bin, args });
+    return fakeProc;
+  }) as unknown as typeof import('../src/council-acp/acp-client.js').SpawnFn;
+  const c = new AcpClient('dsh', '/srv/fleet/TriRLC', 'c-duty-cos', spawnFn);
+  const cp = c.connect('c-duty-cos');
+  await assert.rejects(cp, /stdio/, '白盒桩形 stdout=null=stdio 缺拒（spawn args 断言已先行达）');
+  assert.equal(spawns.length, 1, 'spawn 一拍（args 断言面）');
+  assert.deepEqual(spawns[0]!.args, ['--profile', 'c-duty-cos'], 'profile 接位=构造注入（L63 acp 字面摘除·persona 随主链）');
+   // resume→new 降级链=CA-A1 wire 面已锚（桩形止步 stdio 检查·零 wire 段）
 });
