@@ -457,6 +457,7 @@ export const C_CYAN = '\x1b[36m';     // per-seat 色分族（§1504 件三·CC 
 export const C_BLUE = '\x1b[34m';     // per-seat 色分族（§1504 件三·ANSI 标准位）
 export const C_MAGENTA = '\x1b[35m';  // per-seat 色分族（§1504 件三·ANSI 标准位）
 export const C_WHITE = '\x1b[37m';    // 正文主色（CC text token·§1504 件三质感全链）
+export const C_CLEAREOL = '\x1b[K';   // 清行尾（chunk 活行 \r 重绘残尾清·0.9.19 流式面——活行长度缩退残尾照防）
 export const C_RESET = '\x1b[0m';
 
 /** per-seat 色分池（§1504 件三·名录驱动零硬编码——色值照 r-ink-tui theme 对表位+ANSI 标准位扩展·六色循环）。 */

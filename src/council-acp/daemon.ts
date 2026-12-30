@@ -8,9 +8,21 @@
 // kind='chat'——0.9.6 群聊协议照守）。
 // 守护生命周期：断线重连+指数退避（兜底三律 env 配置化·零码内硬编码）。
 // 测试面：runCouncilPollOnce 单拍纯函数族（轮询/滤/喂/回收四段注入缝）——白盒三族照 §1530。
+import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { AcpClient, parseSeatBinding, type SeatBinding, type FeedMessage } from './acp-client.js';
 import { DEFAULT_KNOWN_SEATS } from '../cli/thc-meeting.js';
+
+/** chunk 事件载荷（流式增量面·0.9.19 回收链接线——seat=回收席·ref_msg_id=原信 id·seq=增量序·done=收口标）。 */
+export interface CouncilChunkPayload {
+  seat: string;
+  ref_msg_id: string;
+  delta: string;
+  seq: number;
+  done: boolean;
+}
 
 /** 守护配置（env 形·零硬编码照守——缺省保守小值·显式恒覆盖·非法落缺省）。 */
 export interface CouncilAcpConfig {
@@ -49,6 +61,33 @@ export function parseCallerSeatNames(raw: string | undefined): Set<string> {
   }
 }
 
+/** pid 锁守卫（0.9.19 双实例并发排清码面化——同 feedSeat 活 pid 锁在=第二实例拒起（部署面双拉防线）；
+ *  死 pid/锁缺=接管写锁；clear=清锁（幂等·只清自己 pid 面）。白盒注入缝=lockPath/pidAlive。 */
+export function acquireDaemonPidLock(cfg: CouncilAcpConfig, deps: CouncilAcpDeps = {}, log: (s: string) => void): { ok: boolean; clear(): void } {  const lockFile = deps.lockPath ?? path.join(os.tmpdir(), `council-acp-${cfg.feedSeat}.lock`);
+  const pidAlive = deps.pidAlive ?? ((pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } });
+  try {
+    const oldPid = Number(fs.readFileSync(lockFile, 'utf8').trim());
+    if (Number.isFinite(oldPid) && oldPid > 0 && oldPid !== process.pid && pidAlive(oldPid)) {
+      log(`〔council-acp〕双实例并发拒起（feedSeat=${cfg.feedSeat}·活 pid=${oldPid} 锁在 ${lockFile}）——本实例退出（单实例正形·排清部署面）`);
+      return { ok: false, clear: (): void => { /* 拒起面零锁零清 */ } };
+    }
+  } catch { /* 锁缺=首启正形 */ }
+  fs.writeFileSync(lockFile, String(process.pid));
+  const clear = (): void => { try { if (fs.readFileSync(lockFile, 'utf8').trim() === String(process.pid)) fs.unlinkSync(lockFile); } catch { /* 已清照守 */ } };
+  return { ok: true, clear };
+}
+
+/** 喂入串行链工厂（0.9.19 治本②基元——poll/ws 双通道共链·链内串行=进程内单 in-flight，
+ *  ACP per-session 单请求拒/挂挤占根因销证。白盒直测形：并发深度恒 ≤1 断言面。 */
+export function createFeedChain(): <T>(task: () => Promise<T>) => Promise<T> {
+  let chain: Promise<void> = Promise.resolve();
+  return <T,>(task: () => Promise<T>): Promise<T> => {
+    const p = chain.then(task);
+    chain = p.then(() => undefined, () => undefined);
+    return p;
+  };
+}
+
 /** env 解析（兜底三律形）。 */
 export function resolveCouncilAcpConfig(env: NodeJS.ProcessEnv = process.env): CouncilAcpConfig {
   const pollRaw = Number(env.TCOS_COUNCIL_ACP_POLL_MS ?? 5000);
@@ -72,6 +111,12 @@ export interface CouncilAcpDeps {
   /** ACP client 工厂注入缝（白盒连接态机案·缺省真 AcpClient）。 */
   clientFactory?: (cfg: CouncilAcpConfig, dshSession: string) => AcpClientLike;
   log?: (s: string) => void;
+  /** chunk 事件注入缝（白盒流式面案·缺省=POST /v1/council/chunk fire-and-forget——失败零阻主链照守）。 */
+  chunkPost?: (payload: CouncilChunkPayload) => void;
+  /** pid 锁文件路径注入缝（白盒双实例案·缺省 os.tmpdir()/council-acp-<feedSeat>.lock）。 */
+  lockPath?: string;
+  /** pid 存活断言注入缝（白盒双实例案·缺省 process.kill(pid,0) 探活）。 */
+  pidAlive?: (pid: number) => boolean;
 }
 
 /** ACP client 最小面（白盒桩形——真形=AcpClient）。 */
@@ -99,12 +144,70 @@ export function filterFeedView(rows: Record<string, unknown>[], caller: string, 
   });
 }
 
-/** 单拍轮询（拉新→滤→seen 去重→喂入席→应答回收——纯注入缝白盒主案）。 */
+/** chunk 事件 POST 内建形（POST /v1/council/chunk——fire-and-forget 零阻主链·失败零重试零阻·流式增量=体验面正式信照役）。 */
+function postChunk(cfg: CouncilAcpConfig, doFetch: typeof fetch, payload: CouncilChunkPayload): void {
+  const base = cfg.baseUrl.replace(/\/$/, '');
+  void doFetch(`${base}/v1/council/chunk`, {
+    method: 'POST',
+    headers: councilHeaders(cfg),
+    body: JSON.stringify(payload),
+  }).catch(() => { /* chunk 面=体验增量·失败零阻（正式信回收照役零依赖） */ });
+}
+
+/** 单信喂入+回收（poll/ws 双通道共用形·0.9.19 抽取统一——prompt(onChunk→chunk 逐段 POST)→游标上报→
+ *  空应答零回收+done 收口→正式信回收+done 收口。返回回收成数（1=回收·0=空应答/拒）。 */
+export async function feedAndCollect(
+  cfg: CouncilAcpConfig,
+  client: AcpClientLike,
+  msg: FeedMessage,
+  deps: CouncilAcpDeps = {},
+): Promise<number> {
+  const doFetch = deps.fetchFn ?? fetch;
+  const base = cfg.baseUrl.replace(/\/$/, '');
+  const emit = (payload: CouncilChunkPayload): void => {
+    if (deps.chunkPost) deps.chunkPost(payload);
+    else postChunk(cfg, doFetch, payload);
+  };
+  let seq = 0;
+  const reply = await client.prompt(msg, (delta) => {
+    seq += 1;
+    emit({ seat: cfg.feedSeat, ref_msg_id: msg.msgId, delta, seq, done: false });
+  });
+  // §1537 件二：喂入成功=技术到达——游标上报（fire-and-forget 零阻主链·已读≠已办零考核挂钩）
+  void doFetch(`${base}/v1/council/read-cursor`, {
+    method: 'POST',
+    headers: councilHeaders(cfg),
+    body: JSON.stringify({ last_received: msg.msgId }),
+  }).catch(() => { /* 上报败=下拍再报·零阻 */ });
+  if (!reply.text.trim()) {
+    emit({ seat: cfg.feedSeat, ref_msg_id: msg.msgId, delta: '', seq, done: true });   // 空应答亦收口（TUI Live 态清面）
+    return 0;   // 空应答零回收（席零噪声照守）
+  }
+  const resp = await doFetch(`${base}/v1/council/messages`, {
+    method: 'POST',
+    headers: councilHeaders(cfg),
+    body: JSON.stringify({
+      from_seat: cfg.feedSeat,
+      to_seat: 'room',
+      kind: 'chat',
+      subject: `re: @${msg.from} #${msg.msgId}`.slice(0, 120),   // §1550 件③：引用行记号（暗色降档消费面·re: 前缀自标识）
+      body: reply.text,
+      refs: { reply_to: msg.msgId, via: 'council-acp' },
+    }),
+  });
+  emit({ seat: cfg.feedSeat, ref_msg_id: msg.msgId, delta: '', seq, done: true });   // 收口标（TUI Live→Final 替换面）
+  if (resp.ok) return 1;
+  deps.log?.(`回收拒（${resp.status}）——msg ${msg.msgId} 应答 ${reply.text.length} 字未进房（下拍零重试·seen 已记）`);
+  return 0;
+}
+
+/** 单拍轮询（拉新→滤→seen 去重→喂入席→应答回收——纯注入缝白盒主案·feedOne 注入缝=喂入串行链接线形·缺省内建直喂）。 */
 export async function runCouncilPollOnce(
   cfg: CouncilAcpConfig,
   client: AcpClientLike,
   seen: Set<string>,
   deps: CouncilAcpDeps = {},
+  feedOne?: (msg: FeedMessage) => Promise<number>,
 ): Promise<{ polled: number; fed: number; replied: number; error?: string }> {
   const doFetch = deps.fetchFn ?? fetch;
   const base = cfg.baseUrl.replace(/\/$/, '');
@@ -141,29 +244,7 @@ export async function runCouncilPollOnce(
     };
     fed++;
     try {
-      const reply = await client.prompt(msg);
-      // §1537 件二：喂入成功=技术到达——游标上报（fire-and-forget 零阻主链·已读≠已办零考核挂钩）
-      void doFetch(`${base}/v1/council/read-cursor`, {
-        method: 'POST',
-        headers: councilHeaders(cfg),
-        body: JSON.stringify({ last_received: msg.msgId }),
-      }).catch(() => { /* 上报败=下拍再报·零阻 */ });
-      if (reply.text.trim()) {
-        const resp = await doFetch(`${base}/v1/council/messages`, {
-          method: 'POST',
-          headers: councilHeaders(cfg),
-          body: JSON.stringify({
-            from_seat: cfg.feedSeat,
-            to_seat: 'room',
-            kind: 'chat',
-            subject: `re: @${msg.from} #${msg.msgId}`.slice(0, 120),   // §1550 件③：引用行记号（暗色降档消费面·re: 前缀自标识）
-            body: reply.text,
-            refs: { reply_to: msg.msgId, via: 'council-acp' },
-          }),
-        });
-        if (resp.ok) replied++;
-        else deps.log?.(`回收拒（${resp.status}）——msg ${id} 应答 ${reply.text.length} 字未进房（下拍零重试·seen 已记）`);
-      }   // 空应答零回收（席零噪声照守）
+      replied += await (feedOne ?? ((m: FeedMessage) => feedAndCollect(cfg, client, m, deps)))(msg);
     } catch (e) {
       deps.log?.(`喂入/应答失败（msg ${id}）: ${e instanceof Error ? e.message : 'Error'}——下拍零重试（seen 已记·守护继续）`);
     }
@@ -180,6 +261,13 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
     return;
   }
   const dshSession = binding.session;
+  // pid 锁守卫（0.9.19 双实例并发排清码面化·acquireDaemonPidLock 正形——拒起退出/接管写锁/SIGTERM·SIGINT·exit 清锁）
+  const lock = acquireDaemonPidLock(cfg, deps, log);
+  if (!lock.ok) return;
+  process.once('SIGTERM', () => { lock.clear(); process.exit(0); });
+  process.once('SIGINT', () => { lock.clear(); process.exit(0); });
+  process.once('exit', lock.clear);
+  log(`〔council-acp〕pid 锁守卫就位（${deps.lockPath ?? path.join(os.tmpdir(), `council-acp-${cfg.feedSeat}.lock`)}·pid=${process.pid}）`);
   const seen = new Set<string>();
   let retry = 0;
   let client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, binding.cwd || cfg.dshCwd, binding.profile);
@@ -201,10 +289,20 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
     }
   };
   await ensureConnected();
+  // 喂入串行链（0.9.19 三因治本②：poll/ws 双通道统一挂链=createFeedChain 工厂形——
+  // 链内串行=进程内单 in-flight；拍互斥（③：tick in-flight 超拍周期=跳拍零丢——
+  // seen 零 add 下拍重拉重喂）双保险照守）
+  let ticking = false;
+  const feedChain = createFeedChain();
+  const feedOne = (msg: FeedMessage): Promise<number> => feedChain(() => feedAndCollect(cfg, client, msg, deps));
   const tick = async (): Promise<void> => {
-    const r = await runCouncilPollOnce(cfg, client, seen, deps);
-    if (r.error) log(`〔council-acp〕拍错（${r.error}）`);
-    else if (r.fed || r.replied) log(`〔council-acp〕拍读数：拉 ${r.polled}·喂 ${r.fed}·回 ${r.replied}`);
+    if (ticking) return;   // 拍互斥：上拍喂入未完=跳拍（信零丢——seen 未记下拍重拉）
+    ticking = true;
+    try {
+      const r = await runCouncilPollOnce(cfg, client, seen, deps, feedOne);
+      if (r.error) log(`〔council-acp〕拍错（${r.error}）`);
+      else if (r.fed || r.replied) log(`〔council-acp〕拍读数：拉 ${r.polled}·喂 ${r.fed}·回 ${r.replied}`);
+    } finally { ticking = false; }
   };
   const timer = setInterval(() => { void tick(); }, cfg.pollMs);
   timer.unref?.();
@@ -249,12 +347,7 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
                 const id = String(m.msg_id ?? m.id ?? '');
                 if (id && !seen.has(id) && String(m.from_seat ?? '') !== cfg.feedSeat) {
                   seen.add(id);   // ws 通道 seen 同集（poll 兜底零重复喂）
-                  void client.prompt({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: String(m.subject ?? ''), body: m.body === undefined || m.body === null ? undefined : String(m.body) }).then((reply) => {
-                    if (reply.text.trim()) {
-                      const base = cfg.baseUrl.replace(/\/$/, '');
-                      void fetch(`${base}/v1/council/messages`, { method: 'POST', headers: councilHeaders(cfg), body: JSON.stringify({ from_seat: cfg.feedSeat, to_seat: 'room', kind: 'chat', subject: `re: @${String(m.from_seat ?? '?')} #${id}`.slice(0, 120), body: reply.text, refs: { reply_to: id, via: 'council-acp-ws' } }) }).catch(() => {});
-                    }
-                  }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));
+                  void feedOne({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: String(m.subject ?? ''), body: m.body === undefined || m.body === null ? undefined : String(m.body) }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));   // 挂喂入串行链（与 poll 同链零并发喂·回收形统一 feedAndCollect——0.9.19 双通道共链）
                 }
               }
             } catch { /* 非法事件零炸照守 */ }

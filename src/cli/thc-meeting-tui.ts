@@ -18,7 +18,7 @@
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
 import net from 'node:net';
-import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, C_DIM, C_GRAY, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
@@ -236,6 +236,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   // §1558 拍③：TUI ws 订阅通道（THC_TUI_COUNCIL_WS_URL env·零配=poll 照役零破零硬编码同族——
   // ws 推 council_message 事件→增量管道直喂（seen 同集去重·renderNewRows 形照守·append-only 语义保持）
   const tuiWsUrl = process.env.THC_TUI_COUNCIL_WS_URL ?? '';
+  const chunkLive = new Map<string, string>();   // 0.9.19：chunk 活行态（ref_msg_id→buffer·done 清——单活行最新流照 CC 形态）
   if (tuiWsUrl) {
     const u = new URL(tuiWsUrl);
     let wsRetry = 0;
@@ -265,8 +266,24 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           if (buf.length < off + len) break;
           if ((buf[0]! & 0x0f) === 0x1) {
             try {
-              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown> };
-              if (ev.type === 'council_message' && ev.message) {
+              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown };
+              if (ev.type === 'council_chunk') {
+                // 0.9.19：chunk 流式活行（daemon chunk 事件→活行 \r 重绘打字机质感——零入史零落 seen/journal
+                // 照 renderChunkLive 形注·正式信照役 council_message 落史行零双行；done=活行清+prompt 恢复；
+                // 活行期 prompt 被覆盖=秒级短窗瞬态如实注·零过度工程）
+                const rid = String(ev.ref_msg_id ?? '');
+                if (rid) {
+                  if (ev.done === true) {
+                    chunkLive.delete(rid);
+                    process.stdout.write(`\r${C_CLEAREOL}`);
+                    rl.prompt();
+                  } else {
+                    const acc = (chunkLive.get(rid) ?? '') + String(ev.delta ?? '');
+                    chunkLive.set(rid, acc);
+                    process.stdout.write(`\r${C_CLEAREOL}${renderChunkLive({ msgId: rid, buffer: acc, from: String(ev.seat ?? 'daemon') })}`);
+                  }
+                }
+              } else if (ev.type === 'council_message' && ev.message) {
                 const id = String(ev.message.msg_id ?? ev.message.id ?? '');
                 if (id && !seen.has(id)) {
                   const increment = renderNewRows([ev.message], seen);   // seen 同集去重·append-only 语义保持（旧行零触·新到行流尾追加）

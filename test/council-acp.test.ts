@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpClient, parseSeatBinding } from '../src/council-acp/acp-client.js';
-import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames } from '../src/council-acp/daemon.js';
+import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames, feedAndCollect, createFeedChain, acquireDaemonPidLock } from '../src/council-acp/daemon.js';
 
 // ── CA-A 连接态机族 ──
 
@@ -260,4 +260,99 @@ test('CA-G1 daemon ws 订阅通道零配零破（§1558 拍②b·THC_COUNCIL_WS_
   assert.ok(src.includes('seen.add'), 'ws 通道 seen 同集（poll 兜底零重复喂照守）');
   assert.ok(src.includes("from_seat ?? '') !== cfg.feedSeat"), '回喂守卫照守（自己发的零喂）');
   assert.ok(src.includes('read-cursor'), '游标上报照守（§1537 线零回退）');
+});
+
+// ── CA-H 0.9.19 回收面修族（chunk 接线+喂入串行链+pid 锁守卫）──
+
+test('CA-H1 feedAndCollect chunk 逐段接线：onChunk→chunkPost delta 序+seq 递增+done 收口+正式信回收', async () => {
+  const chunks: { seat: string; ref_msg_id: string; delta: string; seq: number; done: boolean }[] = [];
+  const calls: { url: string; method?: string; body?: string }[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: string }) => {
+    calls.push({ url: String(url), method: init?.method, body: init?.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const chunkClient: import('../src/council-acp/daemon.js').AcpClientLike = {
+    connect: async () => 's',
+    prompt: async (msg, onChunk) => {
+      for (const d of ['你是', '谁', '？答']) onChunk?.(d);   // 三段 delta 逐字流（persona 直测 3.2s 逐字形同族）
+      return { sessionId: 's', text: '我是 c-duty-cos 值席。', stopReason: 'end_turn' };
+    },
+    close: async () => {},
+  };
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const replied = await feedAndCollect(cfg, chunkClient, { msgId: 'm9', from: 'ceo', to: 'room', subject: '问', body: '你是谁' }, { fetchFn, chunkPost: (p) => chunks.push(p) });
+  assert.equal(replied, 1, '回收成数=1');
+  assert.deepEqual(chunks.filter((c) => !c.done).map((c) => c.delta), ['你是', '谁', '？答'], 'chunk delta 逐段序（打字机增量真链路）');
+  assert.deepEqual(chunks.filter((c) => !c.done).map((c) => c.seq), [1, 2, 3], 'seq 递增（活行序面）');
+  assert.equal(chunks.filter((c) => c.done).length, 1, 'done 收口恰一（TUI Live 态清面）');
+  assert.ok(chunks.every((c) => c.seat === 'c-duty-cos' && c.ref_msg_id === 'm9'), 'seat/ref_msg_id 面照守');
+  const post = calls.find((c) => c.method === 'POST' && c.url.includes('/v1/council/messages'));
+  assert.ok(post && JSON.parse(post.body ?? '{}').body === '我是 c-duty-cos 值席。', '正式信回收照役（chunk 面=增量体验·正式信=落史真身）');
+});
+
+test('CA-H2 feedAndCollect 空应答：done 收口零回收（席零噪声）+chunkPost 零 delta done 形', async () => {
+  const chunks: { delta: string; done: boolean }[] = [];
+  const calls: { url: string }[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string }) => {
+    calls.push({ url: String(url) });
+    return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const emptyClient: import('../src/council-acp/daemon.js').AcpClientLike = {
+    connect: async () => 's',
+    prompt: async () => ({ sessionId: 's', text: '', stopReason: 'end_turn' }),
+    close: async () => {},
+  };
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const replied = await feedAndCollect(cfg, emptyClient, { msgId: 'm0', from: 'ceo', to: 'room', subject: 'x', body: 'y' }, { fetchFn, chunkPost: (p) => chunks.push(p) });
+  assert.equal(replied, 0, '空应答零回收');
+  assert.deepEqual(chunks.map((c) => ({ delta: c.delta, done: c.done })), [{ delta: '', done: true }], '空应答亦 done 收口（零 delta done 形——TUI 活行清）');
+  assert.ok(!calls.some((c) => c.url.includes('/v1/council/messages')), '零正式信 POST');
+});
+
+test('CA-H3 createFeedChain 串行链：并发深度恒 ≤1（ACP per-session 单 in-flight 治本②）+挂链序保持', async () => {
+  let inFlight = 0;
+  let maxDepth = 0;
+  const order: number[] = [];
+  const chain = createFeedChain();
+  const task = (n: number, ms: number): Promise<void> => chain(async () => {
+    inFlight += 1;
+    maxDepth = Math.max(maxDepth, inFlight);
+    await new Promise((r) => setTimeout(r, ms));
+    order.push(n);
+    inFlight -= 1;
+  });
+  await Promise.all([task(1, 30), task(2, 5), task(3, 12)]);   // 三任务并发挂链·时序交错
+  assert.equal(maxDepth, 1, '进程内单 in-flight（串行链零并发喂）');
+  assert.deepEqual(order, [1, 2, 3], '挂链序=执行序（零乱序喂）');
+});
+
+test('CA-H4 pid 锁守卫两面：活 pid 拒起（零写锁）+死 pid 接管（写锁+clear 幂等）', async () => {
+  const { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'cah4-'));
+  const lockPath = join(dir, 'guard.lock');
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const logLines: string[] = [];
+  const log = (s: string): void => { logLines.push(s); };
+  // 面①：活 pid 锁在=拒起（ok:false·零写锁·log 明示）
+  writeFileSync(lockPath, '999999');
+  const deny = acquireDaemonPidLock(cfg, { lockPath, pidAlive: (p) => p === 999999 }, log);
+  assert.equal(deny.ok, false, '活 pid=拒起');
+  assert.equal(readFileSync(lockPath, 'utf8').trim(), '999999', '拒起面零写锁（旧锁原样）');
+  assert.ok(logLines.some((l) => l.includes('双实例并发拒起')), '拒起 log 明示（部署面排清指引）');
+  // 面②：死 pid 锁残=接管（ok:true·锁写自己 pid·clear 清·再 clear 幂等零炸）
+  const takeover = acquireDaemonPidLock(cfg, { lockPath, pidAlive: () => false }, log);
+  assert.equal(takeover.ok, true, '死 pid=接管');
+  assert.equal(readFileSync(lockPath, 'utf8').trim(), String(process.pid), '接管写自己 pid');
+  takeover.clear();
+  assert.ok(!existsSync(lockPath), 'clear 清锁');
+  assert.doesNotThrow(() => takeover.clear(), 'clear 幂等（已清零炸）');
+  // 面③：锁缺=首启正形
+  const first = acquireDaemonPidLock(cfg, { lockPath, pidAlive: () => true }, log);
+  assert.equal(first.ok, true, '锁缺=首启接管');
+  rmSync(dir, { recursive: true, force: true });
 });
