@@ -414,68 +414,55 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
   // §1558 拍②b：ws 订阅通道（THC_COUNCIL_WS_URL env·零配=poll 照役零破——ws 推 council_message 事件→seen 去重→喂入面直喂·断线重连退避照守）
   const wsUrl = process.env.THC_COUNCIL_WS_URL ?? '';
   if (wsUrl) {
-    const u = new URL(wsUrl);
+    // §1654 0.9.29：ws 腿=node 22 原生 WebSocket（与 TUI 0.9.28 同病同药——自研 ws 退役线第二处·
+    // pong 缺位实证〔server ping→零 pong 回→90s 踢循环〕·自动 pong/缓冲/协议面全交内置·
+    // onmessage 分发桥接照役·断线重连退避照守）
     let wsRetry = 0;
-    const wsConnect = (): void => {
-      const key = Buffer.from(String(Date.now())).toString('base64');
-      const sock = net.connect(Number(u.port || 80), u.hostname, () => {
-        sock.write(`GET ${u.pathname || '/v1/council/ws'} HTTP/1.1\r\nHost: ${u.hostname}:${u.port || 80}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
-        log(`〔council-acp〕ws 握手发（${wsUrl}）`);
-      });
-      let buf = Buffer.alloc(0);
-      let wsOn = false;
-      sock.on('data', (c: Buffer) => {
-        buf = Buffer.concat([buf, c]);
-        if (!wsOn) {
-          const headEnd = buf.indexOf('\r\n\r\n');
-          if (headEnd < 0) return;
-          const head = buf.subarray(0, headEnd).toString('latin1');
-          if (!head.includes(' 101 ')) { log(`〔council-acp〕ws 握手拒——退避重连`); sock.destroy(); return; }
-          wsOn = true; wsRetry = 0;
-          buf = buf.subarray(headEnd + 4);
-          log(`〔council-acp〕ws 订阅通道开（poll 兜底并存照守）`);
-        }
-        // server 帧（零掩码·126 扩展形——RFC6455 解码照 ws.ts 同族）
-        for (;;) {
-          if (buf.length < 2) break;
-          let len = buf[1]! & 0x7f;
-          let off = 2;
-          if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
-          if (buf.length < off + len) break;
-          if ((buf[0]! & 0x0f) === 0x1) {
-            try {
-              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown> };
-              if (ev.type === 'council_message' && ev.message) {
-                const m = ev.message;
-                const id = String(m.msg_id ?? m.id ?? '');
-                if (id && !seen.has(id) && String(m.from_seat ?? '') !== cfg.feedSeat) {
-                  const subj = String(m.subject ?? '');
-                  if (id && subj) subjectMap.set(id, subj);   // §1622 续 0.9.24：谱积累（ws 源）
-                  // §1622 续 0.9.24 修形①②：链深>2 拒喂+宣言件零喂（seen 记·零处理照令——ws 面零重推=add 记零重试可容）
-                  if (reChainDepth(subj, subjectMap) > 2 || isProclamation(subj, String(m.body ?? ''))) {
-                    seen.add(id); persistSeenNow();
-                    continue;
-                  }
-                  seen.add(id);   // ws 通道 seen 同集（poll 兜底零重复喂）
-                  persistSeenNow();   // §1622 急修 A：ws add 即持久化（崩安同族）
-                  void feedOne({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: subj, body: m.body === undefined || m.body === null ? undefined : String(m.body) }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));   // 挂喂入串行链（与 poll 同链零并发喂·回收形统一 feedAndCollect——0.9.19 双通道共链）
-                }
+    const connectWs = (): void => {
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (e) {
+        log(`〔council-acp〕ws 建连败: ${e instanceof Error ? e.message : 'Error'}——退避重连`);
+        const wait = Math.min(cfg.retryMs * 2 ** wsRetry, 60_000);
+        wsRetry++;
+        setTimeout(connectWs, wait);
+        return;
+      }
+      ws.onopen = () => {
+        wsRetry = 0;
+        log(`〔council-acp〕ws 订阅通道开（原生面·poll 兜底并存照守）`);
+      };
+      ws.onmessage = (msgEvent: MessageEvent) => {
+        try {
+          const ev = JSON.parse(String(msgEvent.data)) as { type?: string; message?: Record<string, unknown> };
+          if (ev.type === 'council_message' && ev.message) {
+            const m = ev.message;
+            const id = String(m.msg_id ?? m.id ?? '');
+            if (id && !seen.has(id) && String(m.from_seat ?? '') !== cfg.feedSeat) {
+              const subj = String(m.subject ?? '');
+              if (id && subj) subjectMap.set(id, subj);   // §1622 续 0.9.24：谱积累（ws 源）
+              // §1622 续 0.9.24 修形①②：链深>2 拒喂+宣言件零喂（seen 记·零处理照令——ws 面零重推=add 记零重试可容）
+              if (reChainDepth(subj, subjectMap) > 2 || isProclamation(subj, String(m.body ?? ''))) {
+                seen.add(id); persistSeenNow();
+                return;
               }
-            } catch { /* 非法事件零炸照守 */ }
+              seen.add(id);   // ws 通道 seen 同集（poll 兜底零重复喂）
+              persistSeenNow();   // §1622 急修 A：ws add 即持久化（崩安同族）
+              void feedOne({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: subj, body: m.body === undefined || m.body === null ? undefined : String(m.body) }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));   // 挂喂入串行链（与 poll 同链零并发喂·回收形统一 feedAndCollect——0.9.19 双通道共链）
+            }
           }
-          buf = buf.subarray(off + len);
-        }
-      });
-      sock.on('error', () => { /* error 面=close 接管 */ });
-      sock.on('close', () => {
-        wsOn = false;
+        } catch { /* 非法事件零炸照守 */ }
+      };
+      ws.onerror = () => { /* error 面=close 接管 */ };
+      ws.onclose = () => {
         const wait = Math.min(cfg.retryMs * 2 ** wsRetry, 60_000);
         wsRetry++;
         log(`〔council-acp〕ws 断——${wait}ms 后重连（第 ${wsRetry} 拍）`);
-        setTimeout(wsConnect, wait);
-      });
+        setTimeout(connectWs, wait);
+      };
     };
-    wsConnect();
+    connectWs();
   } else log(`〔council-acp〕THC_COUNCIL_WS_URL 零配=ws 通道零开（poll 兜底照守·零硬编码）`);
   // 常驻（守护形·进程退出=SDE systemd 面管）
   await new Promise<void>(() => { /* 常驻 */ });

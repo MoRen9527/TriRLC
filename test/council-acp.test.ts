@@ -560,3 +560,18 @@ test('CA-L1 键名双读窗两态断言：新键在=用新/仅旧键=兜底旧/�
   assert.equal(none.token, '', '双零=空串（401 改半边面=零键零值实锚面）');
   assert.equal(none.baseUrl, 'http://127.0.0.1:8708', '双零=缺省 base');
 });
+
+// ── CA-M §1654 原生 WebSocket 退役线第二处（daemon ws 腿·与 TUI 0.9.28 同病同药）──
+
+test('CA-M daemon ws 腿原生面源级全谱：new WebSocket/onmessage 桥接/退避照守/帧层退役净删（§1654）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/council-acp/daemon.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('new WebSocket(wsUrl)'), '原生 WebSocket 建连在（node 22 内置·§1654 同病同药）');
+  assert.ok(src.includes('ws.onmessage = (msgEvent: MessageEvent)'), 'onmessage 分发桥接在（MessageEvent.data 面）');
+  assert.ok(src.includes("ev.type === 'council_message'"), 'council_message 分发面照守');
+  assert.ok(src.includes('reChainDepth(subj, subjectMap)') && src.includes('isProclamation(subj'), '0.9.24 修形①②照守（链深+宣言零喂·ws 面）');
+  assert.ok(src.includes('ws.onclose') && src.includes('Math.min(cfg.retryMs * 2 ** wsRetry, 60_000)'), '断线重连退避照守');
+  assert.ok(!src.includes('Upgrade: websocket'), '裸 socket 手写握手退役照守（自研 ws 线第二处净形）');
+  assert.ok(!src.includes('encodeFrame'), '帧层零自研面照守（协议面全交 node 内置）');
+  assert.ok(src.includes("process.env.THC_COUNCIL_WS_URL ?? ''"), '零配=poll 兜底照守（CA-G1 零破面）');
+});
