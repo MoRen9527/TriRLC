@@ -218,7 +218,7 @@ export function parseSeatBinding(env: string | undefined): Map<string, SeatBindi
     const parts = pair.split(':').map((s) => s.trim());
     const [council, a, b] = parts;
     if (!council || !a) continue;
-    if (parts.length >= 3) m.set(council, { profile: a, cwd: b ?? '', session: a });   // 两元新形：profile+cwd（session=profile 名·TOS cwd 组织段）
+    if (parts.length >= 3) m.set(council, { profile: a, cwd: b ?? '', session: a });   // 两元新形：profile+cwd（session=profile 名·TCOS cwd 组织段）
     else m.set(council, { profile: 'acp', cwd: '', session: a });                      // 旧形回退：session 名+profile 缺省「acp」零硬编码兜底
   }
   return m;

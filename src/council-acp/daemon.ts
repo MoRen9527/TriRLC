@@ -26,7 +26,7 @@ export interface CouncilChunkPayload {
 
 /** 守护配置（env 形·零硬编码照守——缺省保守小值·显式恒覆盖·非法落缺省）。 */
 export interface CouncilAcpConfig {
-  /** council API base（缺省 http://127.0.0.1:8708——河源视角=TOS 调度位·SDE 部署面注入）。 */
+  /** council API base（缺省 http://127.0.0.1:8708——河源视角=TCOS 调度位（时名 TOS·12-24 正名）·SDE 部署面注入）。 */
   baseUrl: string;
   /** council 双头 token（CFO/部署面注入·值面零进包零进 log——D-46 照守）。 */
   token: string;
@@ -49,7 +49,7 @@ export interface CouncilAcpConfig {
 }
 
 /** caller 键名面解析（TCOS_CALLER_TOKENS JSON 形 keys()——0.9.13 件一·563b 零应答根因销证：
- *  knownSeats 白名单简形缺 TOS 席名（m-cos 等）→席信零入喂面→零应答——键名面注入销证。
+ *  knownSeats 白名单简形缺 TCOS 席名（时名 TOS）（m-cos 等）→席信零入喂面→零应答——键名面注入销证。
  *  值面零消费零进 log（D-46）·非法 JSON 零炸降级（缺省名录兜底照守）。 */
 export function parseCallerSeatNames(raw: string | undefined): Set<string> {
   if (!raw) return new Set();
