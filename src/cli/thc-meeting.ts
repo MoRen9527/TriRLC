@@ -409,7 +409,7 @@ export interface MeetingCliResult {
 }
 
 function headers(deps: MeetingCliDeps): Record<string, string> {
-  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? '';
+  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? process.env.THC_TOS_TOKEN ?? '';   // §1625 双读窗
   return {
     'content-type': 'application/json',
     'x-tos-caller': deps.fromSeat ?? 'ceo',
@@ -418,7 +418,7 @@ function headers(deps: MeetingCliDeps): Record<string, string> {
 }
 
 function baseUrl(deps: MeetingCliDeps): string {
-  return (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
+  return (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? process.env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');   // §1625 双读窗
 }
 
 async function callTos(deps: MeetingCliDeps, method: string, path: string, body?: unknown): Promise<MeetingCliResult> {

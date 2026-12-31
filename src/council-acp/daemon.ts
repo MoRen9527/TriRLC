@@ -93,8 +93,8 @@ export function resolveCouncilAcpConfig(env: NodeJS.ProcessEnv = process.env): C
   const pollRaw = Number(env.TCOS_COUNCIL_ACP_POLL_MS ?? 5000);
   const retryRaw = Number(env.TCOS_COUNCIL_ACP_RETRY_MS ?? 2000);
   return {
-    baseUrl: env.THC_TCOS_BASE_URL ?? 'http://127.0.0.1:8708',
-    token: env.THC_TCOS_TOKEN ?? '',
+    baseUrl: env.THC_TCOS_BASE_URL ?? env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708',   // §1625 修形：双读窗（新键恒覆盖·旧键兜底零硬切）
+    token: env.THC_TCOS_TOKEN ?? env.THC_TOS_TOKEN ?? '',   // §1625 修形：双读窗（401 改半边根因勘正面·旧 env 位机兼容）
     callerSeat: env.TCOS_COUNCIL_ACP_CALLER ?? 'c-duty-cos',
     feedSeat: env.TCOS_COUNCIL_ACP_FEED_SEAT ?? 'c-duty-cos',
     seatBinding: parseSeatBinding(env.COUNCIL_SEAT_BINDING),

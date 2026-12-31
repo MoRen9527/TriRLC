@@ -63,7 +63,7 @@ export function parseBoardArgs(argv: string[]): BoardParseOk | BoardParseError {
     let entry: unknown;
     try { entry = JSON.parse(raw); } catch (e) { return { ok: false, reason: `entry 非合法 JSON（${e instanceof Error ? e.name : 'Error'}）——零 422 盲发照守` }; }
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { ok: false, reason: 'entry 须为对象形 JSON（server 422 同判据预校验）' };
-    const seat = flagValue(argv, '--seat')?.trim() || process.env.THC_TCOS_CALLER?.trim() || 'ceo';
+    const seat = flagValue(argv, '--seat')?.trim() || process.env.THC_TCOS_CALLER?.trim() || process.env.THC_TOS_CALLER?.trim() || 'ceo';   // §1625 双读窗
     return { ok: true, command: { mode: 'board', action: { type: 'set', room, seat, entry: entry as Record<string, unknown> } } };
   }
   return { ok: false, reason: `未知动作「${verb || '(空)'}」——get|set 二族\n\n${BOARD_USAGE}` };
@@ -77,7 +77,7 @@ export interface BoardCliDeps {
 }
 
 function boardHeaders(deps: BoardCliDeps, seat: string): Record<string, string> {
-  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? '';
+  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? process.env.THC_TOS_TOKEN ?? '';   // §1625 双读窗
   return {
     'content-type': 'application/json',
     'x-tos-caller': seat,
@@ -86,7 +86,7 @@ function boardHeaders(deps: BoardCliDeps, seat: string): Record<string, string> 
 }
 
 function baseUrl(deps: BoardCliDeps): string {
-  return (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
+  return (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? process.env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');   // §1625 双读窗
 }
 
 function hhmm(ts: string | undefined): string {
@@ -112,7 +112,7 @@ export async function runBoardAction(action: BoardAction, deps: BoardCliDeps = {
   if (action.type === 'get') {
     let resp: Response;
     try {
-      resp = await doFetch(`${base}/v1/council/board?room=${encodeURIComponent(action.room)}`, { headers: boardHeaders(deps, process.env.THC_TCOS_CALLER?.trim() || 'ceo') });
+      resp = await doFetch(`${base}/v1/council/board?room=${encodeURIComponent(action.room)}`, { headers: boardHeaders(deps, process.env.THC_TCOS_CALLER?.trim() || process.env.THC_TOS_CALLER?.trim() || 'ceo') });   // §1625 双读窗
     } catch (e) {
       return { exitCode: 1, output: `〔board〕读败（${e instanceof Error ? e.name : 'Error'}）——server 达性候查（${base}）` };
     }

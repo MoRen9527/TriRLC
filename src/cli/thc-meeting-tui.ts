@@ -98,8 +98,8 @@ export function memberChangeLines(prev: Set<string>, members: MessageRow[]): str
 /** 轮询一次（GET /v1/council/messages·REST 现役直用）。 */
 export async function pollMessages(deps: MeetingCliDeps): Promise<PollResult> {
   const doFetch = deps.fetchFn ?? fetch;
-  const base = (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
-  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? '';
+  const base = (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? process.env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');   // §1625 双读窗
+  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? process.env.THC_TOS_TOKEN ?? '';   // §1625 双读窗
   try {
     const resp = await doFetch(`${base}/v1/council/messages`, {
       method: 'GET',
@@ -180,8 +180,8 @@ export function resolvePollMs(env: string | undefined = process.env.THC_MEETING_
 /** members 端点拉取（§1458 件 b·GET /v1/council/members 名录驱动——在册单维真源）。 */
 export async function pollMembers(deps: MeetingCliDeps): Promise<PollResult> {
   const doFetch = deps.fetchFn ?? fetch;
-  const base = (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
-  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? '';
+  const base = (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? process.env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');   // §1625 双读窗
+  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? process.env.THC_TOS_TOKEN ?? '';   // §1625 双读窗
   try {
     const resp = await doFetch(`${base}/v1/council/members`, {
       method: 'GET',

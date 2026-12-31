@@ -543,3 +543,20 @@ test('CA-K3 poll 双修接线：链 3 构造拒喂零 seen 记+宣言件记零�
   assert.ok(fedSubjects.includes('原始问') || fedSubjects.includes('re: @c-duty-cos #r1'), '正常件照喂（问答链零误堵·链 1/2 可容）');
   assert.ok(r.fed >= 2, `喂入面读数（链 1/2+宣言外全谱=${r.fed}）`);
 });
+
+// ── CA-L §1625 双读窗族（键名正名零硬切·401 改半边勘正面）──
+
+test('CA-L1 键名双读窗两态断言：新键在=用新/仅旧键=兜底旧/双零=缺省（resolveCouncilAcpConfig 全谱）', () => {
+  // 新键在=用新（TCOS env 形恒覆盖）
+  const withNew = resolveCouncilAcpConfig({ THC_TCOS_TOKEN: 'new-tok', THC_TOS_TOKEN: 'old-tok' } as NodeJS.ProcessEnv);
+  assert.equal(withNew.token, 'new-tok', '新键恒覆盖');
+  assert.equal(resolveCouncilAcpConfig({ THC_TCOS_BASE_URL: 'http://new:8708' } as NodeJS.ProcessEnv).baseUrl, 'http://new:8708', 'BASE_URL 新键恒覆盖');
+  // 仅旧键=兜底旧（旧 env 位机兼容面·零硬切）
+  const onlyOld = resolveCouncilAcpConfig({ THC_TOS_TOKEN: 'old-tok' } as NodeJS.ProcessEnv);
+  assert.equal(onlyOld.token, 'old-tok', '旧键兜底（零硬切·TABLET/河源旧 env 位形）');
+  assert.equal(resolveCouncilAcpConfig({ THC_TOS_BASE_URL: 'http://old:8708' } as NodeJS.ProcessEnv).baseUrl, 'http://old:8708', 'BASE_URL 旧键兜底');
+  // 双零=缺省
+  const none = resolveCouncilAcpConfig({} as NodeJS.ProcessEnv);
+  assert.equal(none.token, '', '双零=空串（401 改半边面=零键零值实锚面）');
+  assert.equal(none.baseUrl, 'http://127.0.0.1:8708', '双零=缺省 base');
+});
