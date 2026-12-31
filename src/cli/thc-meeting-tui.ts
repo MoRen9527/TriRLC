@@ -17,6 +17,7 @@
 // memberChangeLines 纯函数白盒；readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例·
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
+import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
@@ -168,6 +169,29 @@ export function wsLegStateLine(errCode: string, kind: 'down' | 'up', retried = 0
 /** §1617 件三（DEM-062）：席位活动简述 label（thinking=「思考中…」·tool_use=摘要·白盒直测形）。 */
 export function activityLabel(seat: string, phase: string, summary: string): string {
   return phase === 'thinking' ? `${seat} 思考中…` : `${seat} ${summary || '工具调用'}`;
+}
+
+/** §1639 修形①：客户端 pong 帧编码（0xA FIN 掩码帧·RFC6455 §5.3 客户端→server 掩码必带——
+ *  randomBytes 4 mask·ping payload 照回·126 扩展形照族。白盒直测形。 */
+export function encodePongFrame(payload: Buffer): Buffer {
+  const mask = randomBytes(4);
+  const len = payload.length;
+  let header: Buffer;
+  if (len < 126) header = Buffer.from([0x8a, 0x80 | len]);
+  else { header = Buffer.alloc(4); header[0] = 0x8a; header[1] = 0x80 | 126; header.writeUInt16BE(len, 2); }
+  const masked = Buffer.from(payload.map((b, i) => b ^ mask[i % 4]!));
+  return Buffer.concat([header, mask, masked]);
+}
+
+/** §1639 修形③：客户端 close 帧编码（0x88 FIN 掩码帧·code+payload 照回·候定面照录形）。 */
+export function encodeCloseFrame(payload: Buffer): Buffer {
+  const mask = randomBytes(4);
+  const len = payload.length;
+  let header: Buffer;
+  if (len < 126) header = Buffer.from([0x88, 0x80 | len]);
+  else { header = Buffer.alloc(4); header[0] = 0x88; header[1] = 0x80 | 126; header.writeUInt16BE(len, 2); }
+  const masked = Buffer.from(payload.map((b, i) => b ^ mask[i % 4]!));
+  return Buffer.concat([header, mask, masked]);
 }
 
 /** 轮询间隔解析（env THC_MEETING_POLL_MS·缺省 5000·显式恒覆盖·非法落缺省·下限 1s 防打爆）。 */
@@ -342,7 +366,26 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           let off = 2;
           if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
           if (buf.length < off + len) break;
-          if ((buf[0]! & 0x0f) === 0x1) {
+          const opcode = buf[0]! & 0x0f;
+          if (opcode === 0x9) {
+            // §1639 修形①：ping→pong（0xA 掩码帧·客户端→server 掩码必带 §5.3——ping payload 照回·server 90s 超时踢循环根因销证）
+            sock.write(encodePongFrame(buf.subarray(off, off + len)));
+            buf = buf.subarray(off + len);
+            continue;
+          }
+          if (opcode === 0xA) {
+            // §1639 修形②：pong 收=静默记（客户端零超时判·server 判侧照守）
+            buf = buf.subarray(off + len);
+            continue;
+          }
+          if (opcode === 0x8) {
+            // §1639 修形③：close 优雅响应（close 回写+socket 收尾·候定面照录轻铸——零 destroy 硬断）
+            sock.write(encodeCloseFrame(buf.subarray(off, off + len)));
+            sock.end();
+            buf = buf.subarray(off + len);
+            continue;
+          }
+          if (opcode === 0x1) {
             try {
               const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown; phase?: unknown; summary?: unknown };
               if (ev.type === 'council_activity') {

@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, encodePongFrame, encodeCloseFrame, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 import { seatColor, C_WHITE, isTestKind, renderNewRows, renderMarkdownAnsi } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
@@ -577,4 +577,39 @@ test('TT-Yb 件三 activityLabel+件一文案统一源级断言（poll 面恢复
   assert.ok(src.includes("pollFlowState(lastPollOk, pollFailCount, true)"), 'L228 poll 面恢复行照役不动（pollFlowState 消费面在）');
   assert.ok(src.includes('council_activity'), '件三 activity 事件消费在（三面桥 TUI 侧）');
   assert.ok(src.includes('activityLive'), '活动简述态 Map 在（即焚零落史照守）');
+});
+
+// ── TT-Z §1639 ws 客户端心跳协议面（pong/close 编码+分派面）──
+
+test('TT-Za encodePongFrame/closeFrame：0xA/0x88 FIN 掩码帧+掩码解 roundtrip（RFC6455 §5.3 客户端必带）', () => {
+  const payload = Buffer.from('hb-ping-payload');
+  const pong = encodePongFrame(payload);
+  assert.equal(pong[0], 0x8a, 'FIN|pong opcode');
+  assert.equal(pong[1] & 0x80, 0x80, 'mask 位必带（客户端→server §5.3）');
+  assert.equal(pong[1] & 0x7f, payload.length, 'len 面');
+  // 掩码解 roundtrip（server ws.ts decodeFrame 同族形——mask 4 字节+payload 异或还原）
+  const mask = pong.subarray(2, 6);
+  const masked = pong.subarray(6);
+  const unmasked = Buffer.from(masked.map((b, i) => b ^ mask[i % 4]!));
+  assert.deepEqual(unmasked, payload, '掩码解 roundtrip（server 侧解形照守）');
+  // close 帧同族
+  const close = encodeCloseFrame(Buffer.from([0x03, 0xe8]));
+  assert.equal(close[0], 0x88, 'FIN|close opcode');
+  assert.equal(close[1] & 0x80, 0x80, 'close mask 位必带');
+  const cmask = close.subarray(2, 6);
+  const cun = Buffer.from(close.subarray(6).map((b, i) => b ^ cmask[i % 4]!));
+  assert.deepEqual(cun, Buffer.from([0x03, 0xe8]), 'close payload roundtrip（1000 code 形）');
+});
+
+test('TT-Zb 帧循环 opcode 分派面：0x9 ping→pong 回写+0xA 静默+0x8 close 收尾（源级三型+text 零回归）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  assert.ok(src.includes('opcode === 0x9'), 'ping 分支在（§1639 修形①）');
+  assert.ok(src.includes('encodePongFrame(buf.subarray(off, off + len))'), 'pong 回写面（payload 照回）');
+  assert.ok(src.includes('opcode === 0xA'), 'pong 静默分支在（修形②）');
+  assert.ok(src.includes('opcode === 0x8'), 'close 分支在（修形③候定面）');
+  assert.ok(src.includes("opcode === 0x1"), 'text 事件面照守（council_message/chunk/activity 三型零回归基座）');
+  // 长连保持判据=pong 帧达（mock server 心跳 ping→客户端 pong→server 零踢全周期活——90s 实窗=部署活体面如实注·白盒=pong 帧达判据）
+  const { encodePongFrame: _ep } = { encodePongFrame };
+  assert.ok(typeof encodePongFrame === 'function', '编码器白盒 export 在');
 });
