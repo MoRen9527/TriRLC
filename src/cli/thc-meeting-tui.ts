@@ -388,7 +388,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         const err = (ev as unknown as { error?: { code?: string } }).error;
         lastErrCode = String(err?.code ?? '');
       };
-      ws.onclose = () => {
+      ws.onclose = (ev: CloseEvent) => {
+        console.error(`[tcos] TUI ws onclose——code=${ev.code}·reason=${JSON.stringify(ev.reason)}·wasClean=${ev.wasClean}`);   // §1650 三读③：断行触发源直证面（server close 帧 code=1001=server 发起·TCP idle 断=code 1006/零 wasClean——TABLET 位推装随窗读数）
         // §1617 件二：腿态分报四文案照役（wsLegStateLine 纯函数消费）+重连退避照役
         tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;
         prevWasRefused = lastErrCode === 'ECONNREFUSED';
