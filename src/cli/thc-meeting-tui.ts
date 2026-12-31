@@ -17,7 +17,6 @@
 // memberChangeLines 纯函数白盒；readline 循环壳=薄壳手测档（CEO 手测=验收主线照 T1 先例·
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
-import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
@@ -171,56 +170,6 @@ export function activityLabel(seat: string, phase: string, summary: string): str
   return phase === 'thinking' ? `${seat} 思考中…` : `${seat} ${summary || '工具调用'}`;
 }
 
-/** §1639 修形①：客户端 pong 帧编码（0xA FIN 掩码帧·RFC6455 §5.3 客户端→server 掩码必带——
- *  randomBytes 4 mask·ping payload 照回·126 扩展形照族。白盒直测形。 */
-export function encodePongFrame(payload: Buffer): Buffer {
-  const mask = randomBytes(4);
-  const len = payload.length;
-  let header: Buffer;
-  if (len < 126) header = Buffer.from([0x8a, 0x80 | len]);
-  else { header = Buffer.alloc(4); header[0] = 0x8a; header[1] = 0x80 | 126; header.writeUInt16BE(len, 2); }
-  const masked = Buffer.from(payload.map((b, i) => b ^ mask[i % 4]!));
-  return Buffer.concat([header, mask, masked]);
-}
-
-/** §1639 修形③：客户端 close 帧编码（0x88 FIN 掩码帧·code+payload 照回·候定面照录形）。 */
-export function encodeCloseFrame(payload: Buffer): Buffer {
-  const mask = randomBytes(4);
-  const len = payload.length;
-  let header: Buffer;
-  if (len < 126) header = Buffer.from([0x88, 0x80 | len]);
-  else { header = Buffer.alloc(4); header[0] = 0x88; header[1] = 0x80 | 126; header.writeUInt16BE(len, 2); }
-  const masked = Buffer.from(payload.map((b, i) => b ^ mask[i % 4]!));
-  return Buffer.concat([header, mask, masked]);
-}
-
-/** §1644 0.9.27：ws 帧解析（缓冲管理标准形——buf 追加缓冲→按帧头长度切分完整帧→残帧留缓冲
- *  下拍续读·粘包多帧一次切多帧·126 扩展头残帧照守。TCP 分帧边界实证面白盒直测形。 */
-export interface ParsedWsFrames {
-  frames: Array<{ opcode: number; payload: Buffer }>;
-  rest: Buffer;
-}
-
-export function parseWsFrames(buf: Buffer): ParsedWsFrames {
-  const frames: ParsedWsFrames['frames'] = [];
-  let off = 0;
-  for (;;) {
-    if (buf.length - off < 2) break;
-    const opcode = buf[off]! & 0x0f;
-    let len = buf[off + 1]! & 0x7f;
-    let hdrLen = 2;
-    if (len === 126) {
-      if (buf.length - off < 4) break;   // 扩展头残帧留
-      len = buf.readUInt16BE(off + 2);
-      hdrLen = 4;
-    }
-    const total = hdrLen + len;
-    if (buf.length - off < total) break;   // 残帧留缓冲下拍续读（TCP 分帧边界照守）
-    frames.push({ opcode, payload: buf.subarray(off + hdrLen, off + total) });
-    off += total;
-  }
-  return { frames, rest: buf.subarray(off) };
-}
 
 /** 轮询间隔解析（env THC_MEETING_POLL_MS·缺省 5000·显式恒覆盖·非法落缺省·下限 1s 防打爆）。 */
 export function resolvePollMs(env: string | undefined = process.env.THC_MEETING_POLL_MS): number {
@@ -360,55 +309,41 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   const tuiWsUrl = resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL);
   const chunkLive = new Map<string, string>();   // 0.9.19：chunk 活行态（ref_msg_id→buffer·done 清——单活行最新流照 CC 形态）
   const activityLive = new Map<string, string>();   // §1617 件三：席位活动简述态（seat→label·chunk 达清——即焚零落史）
+  // §1645 0.9.28：ws 腿=原生 WebSocket（node 22 内置——自动 pong/缓冲/协议面全交内置·
+  // 自研裸 socket/帧层退役〔encodePongFrame/parseWsFrames 粘包循环净删〕——TUI 自研 pong
+  // 路径死根因终局〔server 观测 92s 踢零 pong 实锚〕·重连退避+腿态分报照役）
   if (tuiWsUrl) {
-    const u = new URL(tuiWsUrl);
     let wsRetry = 0;
-    let wsOn = false;
-    let lastErrCode = '';    // §1617 件二：腿态分报（error code 记忆→close 分报）
+    let lastErrCode = '';    // §1617 件二：腿态分报（error code 记忆→close 分报——原生面 errno 零出候选如实注）
     let prevWasRefused = false;   // 断线腿态记忆（恢复对称行消费·件二四文案）
     tuiWsState = 'reconnecting';   // §1606 件①：连接中归重试族（首绘后态转换行补示真态）
     const wsStateLine = (s: string): void => { out(`${C_GRAY}${s}${C_RESET}`); rl.prompt(); };
-    const tuiWsConnect = (): void => {
-      const key = Buffer.from(String(Date.now())).toString('base64');
-      const sock = net.connect(Number(u.port || 80), u.hostname, () => {
-        sock.write(`GET ${u.pathname || '/v1/council/ws'} HTTP/1.1\r\nHost: ${u.hostname}:${u.port || 80}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
-      });
-      let buf: Buffer = Buffer.alloc(0);
-      sock.on('data', (c: Buffer) => {
-        buf = Buffer.concat([buf, c]);
-        if (!wsOn) {
-          const headEnd = buf.indexOf('\r\n\r\n');
-          if (headEnd < 0) return;
-          const head = buf.subarray(0, headEnd).toString('latin1');
-          if (!head.includes(' 101 ')) { sock.destroy(); return; }
-          wsOn = true; wsRetry = 0;
-          tuiWsState = 'connected'; tuiWsRetryCount = 0;   // §1606 件①：态转 ws 在役（状态行标注随转换行直解）
-          buf = buf.subarray(headEnd + 4);
-          // §1617 件一+件二：恢复对称形（「恢复」词面族统一——断线腿态记忆消费：隧道断恢复/会话断恢复·重试次数可视）
-          wsStateLine(prevWasRefused ? wsLegStateLine('ECONNREFUSED', 'up', tuiWsRetryCount) : wsLegStateLine('', 'up', tuiWsRetryCount));
-          prevWasRefused = false;
-        }
-        const parsed = parseWsFrames(buf);   // §1644 0.9.27：帧解析缓冲管理（残帧留 rest 下拍续读·粘包多帧一次切·126 扩展照守）
-        buf = parsed.rest;
-        for (const f of parsed.frames) {
-          if (f.opcode === 0x9) {
-            // §1639 修形①：ping→pong（0xA 掩码帧·客户端→server 掩码必带 §5.3——ping payload 照回·server 90s 超时踢循环根因销证）
-            sock.write(encodePongFrame(f.payload));
-            continue;
-          }
-          if (f.opcode === 0xA) {
-            // §1639 修形②：pong 收=静默记（客户端零超时判·server 判侧照守）
-            continue;
-          }
-          if (f.opcode === 0x8) {
-            // §1639 修形③：close 优雅响应（close 回写+socket 收尾·候定面照录轻铸——零 destroy 硬断）
-            sock.write(encodeCloseFrame(f.payload));
-            sock.end();
-            continue;
-          }
-          if (f.opcode === 0x1) {
-            try {
-              const ev = JSON.parse(f.payload.toString('utf8')) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown; phase?: unknown; summary?: unknown };
+    const connectWs = (): void => {
+      tuiWsState = 'reconnecting';
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(tuiWsUrl);
+      } catch (e) {
+        lastErrCode = String((e as { code?: string })?.code ?? '');
+        tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;
+        wsStateLine(wsLegStateLine(lastErrCode, 'down'));
+        prevWasRefused = lastErrCode === 'ECONNREFUSED';
+        lastErrCode = '';
+        const wait = Math.min(2000 * 2 ** wsRetry, 60_000);
+        wsRetry++;
+        setTimeout(connectWs, wait);
+        return;
+      }
+      ws.onopen = () => {
+        wsRetry = 0;
+        tuiWsState = 'connected'; tuiWsRetryCount = 0;   // §1606 件①：态转 ws 在役
+        // §1617 件一+件二：恢复对称形（「恢复」词面族统一·重试次数可视）
+        wsStateLine(prevWasRefused ? wsLegStateLine('ECONNREFUSED', 'up', tuiWsRetryCount) : wsLegStateLine('', 'up', tuiWsRetryCount));
+        prevWasRefused = false;
+      };
+      ws.onmessage = (msgEvent: MessageEvent) => {
+        try {
+              const ev = JSON.parse(String(msgEvent.data)) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown; phase?: unknown; summary?: unknown };
               if (ev.type === 'council_activity') {
                 // §1617 件三（DEM-062）：席位活动简述行（daemon 相位级上报→等待期可视——66s 生成期
                 // 焦虑直治·即焚零落史零落 seen·活行 \r 重绘单行态照 chunk 族·chunk delta 达=该席活动终清）
@@ -447,24 +382,24 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                 }
               }
             } catch { /* 非法事件零炸照守 */ }
-          }
-        }
-      });
-      sock.on('error', (e: NodeJS.ErrnoException) => { lastErrCode = String(e.code ?? ''); /* §1617 件二：code 记忆（close 分报消费） */ });
-      sock.on('close', () => {
-        wsOn = false;
-        tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;   // §1606 件①：态转断线重试（poll 兜底照役并行）
-        // §1617 件二：腿态分报四文案（CPO 定形照录·wsLegStateLine 纯函数消费）——ECONNREFUSED=
-        // 本地隧道断开·其余（ECONNRESET/握手失败/心跳超时）=ws 会话断开（close 统一面零双行如实注）
+      };
+      ws.onerror = (ev: Event) => {
+        // §1617 件二适配：原生面 error 事件——ErrorEvent.error.code 面（undici 形·零在=零 code=会话断族照守·隧道/会话二分降级如实注）
+        const err = (ev as unknown as { error?: { code?: string } }).error;
+        lastErrCode = String(err?.code ?? '');
+      };
+      ws.onclose = () => {
+        // §1617 件二：腿态分报四文案照役（wsLegStateLine 纯函数消费）+重连退避照役
+        tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;
         prevWasRefused = lastErrCode === 'ECONNREFUSED';
         wsStateLine(wsLegStateLine(lastErrCode, 'down'));
         lastErrCode = '';
         const wait = Math.min(2000 * 2 ** wsRetry, 60_000);
         wsRetry++;
-        setTimeout(tuiWsConnect, wait);
-      });
+        setTimeout(connectWs, wait);
+      };
     };
-    tuiWsConnect();
+    connectWs();
   }
   // 循环壳交还 readline/事件环——EOF（Ctrl-D）或 /quit 触发 close 后本 Promise 随进程面收敛
   return new Promise<MeetingCliResult>((resolve) => {

@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, encodePongFrame, encodeCloseFrame, parseWsFrames, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 import { seatColor, C_WHITE, isTestKind, renderNewRows, renderMarkdownAnsi } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
@@ -581,35 +581,17 @@ test('TT-Yb 件三 activityLabel+件一文案统一源级断言（poll 面恢复
 
 // ── TT-Z §1639 ws 客户端心跳协议面（pong/close 编码+分派面）──
 
-test('TT-Za encodePongFrame/closeFrame：0xA/0x88 FIN 掩码帧+掩码解 roundtrip（RFC6455 §5.3 客户端必带）', () => {
-  const payload = Buffer.from('hb-ping-payload');
-  const pong = encodePongFrame(payload);
-  assert.equal(pong[0], 0x8a, 'FIN|pong opcode');
-  assert.equal(pong[1] & 0x80, 0x80, 'mask 位必带（客户端→server §5.3）');
-  assert.equal(pong[1] & 0x7f, payload.length, 'len 面');
-  // 掩码解 roundtrip（server ws.ts decodeFrame 同族形——mask 4 字节+payload 异或还原）
-  const mask = pong.subarray(2, 6);
-  const masked = pong.subarray(6);
-  const unmasked = Buffer.from(masked.map((b, i) => b ^ mask[i % 4]!));
-  assert.deepEqual(unmasked, payload, '掩码解 roundtrip（server 侧解形照守）');
-  // close 帧同族
-  const close = encodeCloseFrame(Buffer.from([0x03, 0xe8]));
-  assert.equal(close[0], 0x88, 'FIN|close opcode');
-  assert.equal(close[1] & 0x80, 0x80, 'close mask 位必带');
-  const cmask = close.subarray(2, 6);
-  const cun = Buffer.from(close.subarray(6).map((b, i) => b ^ cmask[i % 4]!));
-  assert.deepEqual(cun, Buffer.from([0x03, 0xe8]), 'close payload roundtrip（1000 code 形）');
-});
-
-test('TT-Zb 帧循环 opcode 分派面：0x9 ping→pong 回写+0xA 静默+0x8 close 收尾（源级三型+text 零回归）', async () => {
+test('TT-Zb 原生 WebSocket 消息分派面（0.9.28 终局形）：onmessage 三型桥接+腿态照守+帧层退役净删（源级）', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
-  assert.ok(src.includes('f.opcode === 0x9'), 'ping 分支在（§1639 修形①·0.9.27 消费形）');
-  assert.ok(src.includes('encodePongFrame(f.payload)'), 'pong 回写面（payload 照回·0.9.27 消费形）');
-  assert.ok(src.includes('f.opcode === 0xA'), 'pong 静默分支在（修形②）');
-  assert.ok(src.includes('f.opcode === 0x8'), 'close 分支在（修形③候定面）');
-  assert.ok(src.includes('f.opcode === 0x1'), 'text 事件面照守（三型零回归基座·0.9.27 消费形）');
-  // 长连保持判据=pong 帧达（mock server 心跳 ping→客户端 pong→server 零踢全周期活——90s 实窗=部署活体面如实注·白盒=pong 帧达判据）
-  const { encodePongFrame: _ep } = { encodePongFrame };
-  assert.ok(typeof encodePongFrame === 'function', '编码器白盒 export 在');
+  assert.ok(src.includes('new WebSocket(tuiWsUrl)'), '原生 WebSocket 建连在（node 22 内置·§1645 终局形）');
+  assert.ok(src.includes('ws.onmessage = (msgEvent: MessageEvent)'), 'onmessage 分派面在（MessageEvent.data 桥接）');
+  assert.ok(src.includes('JSON.parse(String(msgEvent.data))'), 'JSON.parse 桥接面（三型事件源）');
+  assert.ok(src.includes("ev.type === 'council_chunk'") && src.includes("ev.type === 'council_activity'") && src.includes("ev.type === 'council_message'"), '三型分派面照守');
+  assert.ok(src.includes('ws.onopen') && src.includes('ws.onclose') && src.includes('ws.onerror'), '腿态三事件面在（腿态分报映射照役）');
+  assert.ok(src.includes('wsLegStateLine(lastErrCode'), '腿态四态分报照守（onclose 消费）');
+  assert.ok(!src.includes('export function encodePongFrame'), '帧层净删照守（编码器函数面零在·自动 pong 交 node 内置）');
+  assert.ok(!src.includes('export function parseWsFrames'), 'parseWsFrames 净删照守（解析函数面零在·缓冲/协议面全交内置）');
+  assert.ok(!src.includes('net.connect(Number(u.port'), '裸 socket 建连退役照守');
+  assert.ok(src.includes('Math.min(2000 * 2 ** wsRetry, 60_000)'), '重连退避照役');
 });
