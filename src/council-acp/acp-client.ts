@@ -94,10 +94,13 @@ export class AcpClient {
   }
 
   /** 喂入席信（session/prompt·per-session 单 in-flight——prompt 批=subject+body 文本拼接形）。 */
-  async prompt(msg: FeedMessage, onChunk?: (delta: string) => void): Promise<AgentReply> {
+  async prompt(msg: FeedMessage, onChunk?: (delta: string) => void, onActivity?: (info: { phase: 'thinking' | 'tool_use'; summary: string }) => void): Promise<AgentReply> {
     if (this.state !== 'connected' || !this.sessionId) throw new Error('acp 未连接（prompt 拒）');
     const text = [msg.subject, msg.body].filter(Boolean).join('\n');
     let acc = '';
+    // §1617 件三（DEM-062）：活动相位转换节流（内建形）——thinking/tool_use 相位变才 emit
+    // （thinking 逐 delta 零逐发=即焚面零打爆·usage/config 面=机制零消费照守）
+    let prevPhase: 'thinking' | 'tool_use' | null = null;
     const prev = this.updateHandler;
     this.updateHandler = (params) => {
       const upd = (params.update ?? {}) as Record<string, unknown>;
@@ -106,7 +109,19 @@ export class AcpClient {
         const delta = String(content.text ?? '');
         acc += delta;
         onChunk?.(delta);
-      }   // thought/tool/usage/config 面=机制零消费（§1530 席零噪声照守）
+      } else if (upd.sessionUpdate === 'agent_thought_chunk') {
+        const content = (upd.content ?? {}) as Record<string, unknown>;
+        if (onActivity && prevPhase !== 'thinking') {
+          prevPhase = 'thinking';
+          onActivity({ phase: 'thinking', summary: '思考中' });
+        }
+      } else if (upd.sessionUpdate === 'tool_call') {
+        const title = String(upd.title ?? upd.kind ?? '工具调用').slice(0, 40);
+        if (onActivity && prevPhase !== 'tool_use') {
+          prevPhase = 'tool_use';
+          onActivity({ phase: 'tool_use', summary: title });
+        }
+      }   // usage/config 面=机制零消费（§1530 席零噪声照守）
     };
     try {
       const r = await this.request('session/prompt', {

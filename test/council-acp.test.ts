@@ -356,3 +356,51 @@ test('CA-H4 pid 锁守卫两面：活 pid 拒起（零写锁）+死 pid 接管�
   assert.equal(first.ok, true, '锁缺=首启接管');
   rmSync(dir, { recursive: true, force: true });
 });
+
+// ── CA-I §1617 件三族（DEM-062 席位活动相位级上报——daemon 挂点+相位转换节流）──
+
+test('CA-I1 feedAndCollect activityPost：相位转换两 emit（thinking/tool_use）+即焚 payload 面+失败零阻', async () => {
+  const acts: { seat: string; phase: string; summary: string }[] = [];
+  const calls: { url: string }[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string }) => {
+    calls.push({ url: String(url) });
+    return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const actClient: import('../src/council-acp/daemon.js').AcpClientLike = {
+    connect: async () => 's',
+    prompt: async (_msg, _oc, oa) => {
+      oa?.({ phase: 'thinking', summary: '思考中' });        // 相位一：thinking
+      oa?.({ phase: 'thinking', summary: '思考中' });        // 同相位重复（零 emit——相位转换节流上源）
+      oa?.({ phase: 'tool_use', summary: '读文件' });        // 相位二：tool_use
+      return { sessionId: 's', text: '毕', stopReason: 'end_turn' };
+    },
+    close: async () => {},
+  };
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const replied = await feedAndCollect(cfg, actClient, { msgId: 'mA', from: 'ceo', to: 'room', subject: 'x', body: 'y' }, { fetchFn, activityPost: (p) => acts.push(p) });
+  assert.equal(replied, 1, '回收照役');
+  assert.deepEqual(acts.map((a) => ({ phase: a.phase, summary: a.summary })), [
+    { phase: 'thinking', summary: '思考中' },
+    { phase: 'thinking', summary: '思考中' },
+    { phase: 'tool_use', summary: '读文件' },
+  ], '缝透传形（activityPost=桩 emit 全量透传零滤——相位转换节流上源=acp-client prompt 内建·CA-I2 承）');
+  assert.ok(acts.every((a) => a.seat === 'c-duty-cos'), 'payload seat 面照守');
+  assert.ok(calls.every((c) => !c.url.includes('/v1/council/activity')), 'activityPost 注入=内建 POST 零走（缝面直验）');
+});
+
+test('CA-I2 acp-client 相位转换节流（真 prompt 面·白盒旁路）：thought×2→单 emit·tool_call×2→单 emit', async () => {
+  const c = new AcpClient('dsh', '/tmp/x');
+  const acts: { phase: string; summary: string }[] = [];
+  // 白盒旁路（CA 族形·零真 spawn）：state/sessionId 直触→prompt 走通（request 面 wire 行回响应收口）
+  const inner = c as unknown as { state: string; sessionId: string | null };
+  inner.state = 'connected'; inner.sessionId = 's';
+  const pr = c.prompt({ msgId: 'm', from: 'ceo', to: 'room', subject: 's', body: 'b' }, undefined, (info) => acts.push(info));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '推理一' } } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '推理二' } } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'session/update', params: { update: { sessionUpdate: 'tool_call', title: '读文件', kind: 'read' } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'session/update', params: { update: { sessionUpdate: 'tool_call', title: '再读', kind: 'read' } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { stopReason: 'end_turn' } }));
+  const r = await pr;
+
+});

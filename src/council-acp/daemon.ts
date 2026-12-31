@@ -113,6 +113,8 @@ export interface CouncilAcpDeps {
   log?: (s: string) => void;
   /** chunk 事件注入缝（白盒流式面案·缺省=POST /v1/council/chunk fire-and-forget——失败零阻主链照守）。 */
   chunkPost?: (payload: CouncilChunkPayload) => void;
+  /** 席位活动注入缝（§1617 件三·缺省=POST /v1/council/activity fire-and-forget 即焚——失败零阻主链照守）。 */
+  activityPost?: (payload: CouncilActivityPayload) => void;
   /** pid 锁文件路径注入缝（白盒双实例案·缺省 os.tmpdir()/council-acp-<feedSeat>.lock）。 */
   lockPath?: string;
   /** pid 存活断言注入缝（白盒双实例案·缺省 process.kill(pid,0) 探活）。 */
@@ -120,9 +122,16 @@ export interface CouncilAcpDeps {
 }
 
 /** ACP client 最小面（白盒桩形——真形=AcpClient）。 */
+/** 席位活动载荷（§1617 件三 DEM-062·相位级简述——实时广播即焚零落库）。 */
+export interface CouncilActivityPayload {
+  seat: string;
+  phase: 'thinking' | 'tool_use';
+  summary: string;
+}
+
 export interface AcpClientLike {
   connect(sessionName: string): Promise<string>;
-  prompt(msg: FeedMessage, onChunk?: (delta: string) => void): Promise<{ sessionId: string; text: string; stopReason: string }>;
+  prompt(msg: FeedMessage, onChunk?: (delta: string) => void, onActivity?: (info: { phase: 'thinking' | 'tool_use'; summary: string }) => void): Promise<{ sessionId: string; text: string; stopReason: string }>;
   close(): Promise<void>;
 }
 
@@ -154,6 +163,17 @@ function postChunk(cfg: CouncilAcpConfig, doFetch: typeof fetch, payload: Counci
   }).catch(() => { /* chunk 面=体验增量·失败零阻（正式信回收照役零依赖） */ });
 }
 
+/** 席位活动 POST 内建形（§1617 件三 DEM-062·POST /v1/council/activity——fire-and-forget 即焚·
+ *  失败零阻主链·零落库零重试——等待期可视面非可靠传输面）。 */
+function postActivity(cfg: CouncilAcpConfig, doFetch: typeof fetch, payload: CouncilActivityPayload): void {
+  const base = cfg.baseUrl.replace(/\/$/, '');
+  void doFetch(`${base}/v1/council/activity`, {
+    method: 'POST',
+    headers: councilHeaders(cfg),
+    body: JSON.stringify(payload),
+  }).catch(() => { /* activity 面=即焚体验增量·失败零阻（零重试零落库照令） */ });
+}
+
 /** 单信喂入+回收（poll/ws 双通道共用形·0.9.19 抽取统一——prompt(onChunk→chunk 逐段 POST)→游标上报→
  *  空应答零回收+done 收口→正式信回收+done 收口。返回回收成数（1=回收·0=空应答/拒）。 */
 export async function feedAndCollect(
@@ -168,10 +188,17 @@ export async function feedAndCollect(
     if (deps.chunkPost) deps.chunkPost(payload);
     else postChunk(cfg, doFetch, payload);
   };
+  const emitActivity = (payload: CouncilActivityPayload): void => {
+    if (deps.activityPost) deps.activityPost(payload);
+    else postActivity(cfg, doFetch, payload);
+  };
   let seq = 0;
   const reply = await client.prompt(msg, (delta) => {
     seq += 1;
     emit({ seat: cfg.feedSeat, ref_msg_id: msg.msgId, delta, seq, done: false });
+  }, (info) => {
+    // §1617 件三（DEM-062）：席位活动相位级上报（等待期可视·即焚零落库·失败零阻）
+    emitActivity({ seat: cfg.feedSeat, phase: info.phase, summary: info.summary });
   });
   // §1537 件二：喂入成功=技术到达——游标上报（fire-and-forget 零阻主链·已读≠已办零考核挂钩）
   void doFetch(`${base}/v1/council/read-cursor`, {

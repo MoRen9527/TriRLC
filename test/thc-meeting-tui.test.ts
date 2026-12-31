@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 import { seatColor, C_WHITE, isTestKind, renderNewRows, renderMarkdownAnsi } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
@@ -472,7 +472,7 @@ test('TT-W1 TUI ws 订阅通道判据（§1606 件②随翻：零配=缺省 ws �
   assert.ok(src.includes('resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL)'), 'ws 通道 env 判据在（翻转正形·零硬编码同族）');
   assert.ok(!src.includes("THC_TUI_COUNCIL_WS_URL ?? ''"), '旧零配回退词面全摘（翻转后判据=resolveTuiWsUrl 纯函数·TT-Xa 四断言承）');
   assert.ok(src.includes('renderNewRows([ev.message], seen)'), 'ws 推→增量管道直喂（seen 同集·renderNewRows append-only 照守）');
-  assert.ok(src.includes('〔连接〕ws 在役'), '通道开系统行在（§1606 件①态转换行·暗色系统行照守）');
+  assert.ok(src.includes('〔连接〕ws 已恢复'), '通道开系统行在（§1617 件一恢复词面族·暗色系统行照守）');
 });
 
 test('TT-W2 chunk 逐显渲染器形（§1558 拍③·行内增长+append-only 语义保持）', async () => {
@@ -552,4 +552,29 @@ test('TT-Xb ①状态行三态断言：ws 在役〔ws〕/断线重试〔ws 断�
   // 三态互斥全覆盖（零第四态漏面）
   const states: Array<Parameters<typeof connectionLabel>[0]> = ['off', 'connected', 'reconnecting'];
   assert.ok(states.every((s) => connectionLabel(s, 5000).length > 0), '三态渲染全非空');
+});
+
+// ── TT-Y §1617 三件族（件一文案统一+件二腿态分报+件三 activity label）──
+
+test('TT-Ya 件二腿态分报四态断言：error code→报文映射全谱（wsLegStateLine 纯函数·CPO 四文案照录）', () => {
+  // down 面：ECONNREFUSED=本地隧道断开·其余=ws 会话断开
+  assert.equal(wsLegStateLine('ECONNREFUSED', 'down'), '〔连接〕本地隧道断开（重试中·poll 兜底）', '隧道断行（ECONNREFUSED）');
+  assert.equal(wsLegStateLine('ECONNRESET', 'down'), '〔连接〕ws 会话断开（重试中·poll 兜底）', '会话断行（ECONNRESET）');
+  assert.equal(wsLegStateLine('', 'down'), '〔连接〕ws 会话断开（重试中·poll 兜底）', '会话断行（零 code=close 统一面·握手失败/心跳超时归此族如实注）');
+  // up 面：恢复对称形（「恢复」词面族统一·重试次数可视）
+  assert.equal(wsLegStateLine('ECONNREFUSED', 'up', 3), '〔连接〕本地隧道恢复（重试 3 次后·poll 兜底并存）', '隧道恢复行');
+  assert.equal(wsLegStateLine('', 'up', 2), '〔连接〕ws 已恢复（重试 2 次后·poll 兜底并存）', '会话恢复行（件一词面）');
+});
+
+test('TT-Yb 件三 activityLabel+件一文案统一源级断言（poll 面恢复行照役不动·「恢复」词面族统一）', async () => {
+  assert.equal(activityLabel('c-duty-cos', 'thinking', '思考中'), 'c-duty-cos 思考中…', 'thinking 简述形');
+  assert.equal(activityLabel('c-duty-coo', 'tool_use', '读文件'), 'c-duty-coo 读文件', 'tool_use 摘要形');
+  assert.equal(activityLabel('c-duty-coo', 'tool_use', ''), 'c-duty-coo 工具调用', '零摘要兜底形');
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  assert.ok(src.includes('wsLegStateLine(lastErrCode'), 'close 分报=纯函数消费（件二正形）');
+  assert.ok(!src.includes('ws 在役（直连级即时感'), '件一旧「ws 在役」恢复词面全摘（「恢复」族统一）');
+  assert.ok(src.includes("pollFlowState(lastPollOk, pollFailCount, true)"), 'L228 poll 面恢复行照役不动（pollFlowState 消费面在）');
+  assert.ok(src.includes('council_activity'), '件三 activity 事件消费在（三面桥 TUI 侧）');
+  assert.ok(src.includes('activityLive'), '活动简述态 Map 在（即焚零落史照守）');
 });

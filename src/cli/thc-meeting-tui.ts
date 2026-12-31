@@ -156,6 +156,20 @@ export function connectionLabel(state: TuiWsState, pollMs: number, retryCount = 
   return `〔poll ${Math.round(pollMs / 1000)}s〕`;
 }
 
+/** §1617 件二：腿态分报四文案（CPO 定形照录·白盒直测形）——ECONNREFUSED=本地隧道断开/
+ *  其余（ECONNRESET·握手失败·心跳超时）=ws 会话断开·恢复两态对称（down=断行·up=恢复行·
+ *  retried=重试次数可视）。 */
+export function wsLegStateLine(errCode: string, kind: 'down' | 'up', retried = 0): string {
+  const refused = errCode === 'ECONNREFUSED';
+  if (kind === 'down') return refused ? '〔连接〕本地隧道断开（重试中·poll 兜底）' : '〔连接〕ws 会话断开（重试中·poll 兜底）';
+  return refused ? `〔连接〕本地隧道恢复（重试 ${retried} 次后·poll 兜底并存）` : `〔连接〕ws 已恢复（重试 ${retried} 次后·poll 兜底并存）`;
+}
+
+/** §1617 件三（DEM-062）：席位活动简述 label（thinking=「思考中…」·tool_use=摘要·白盒直测形）。 */
+export function activityLabel(seat: string, phase: string, summary: string): string {
+  return phase === 'thinking' ? `${seat} 思考中…` : `${seat} ${summary || '工具调用'}`;
+}
+
 /** 轮询间隔解析（env THC_MEETING_POLL_MS·缺省 5000·显式恒覆盖·非法落缺省·下限 1s 防打爆）。 */
 export function resolvePollMs(env: string | undefined = process.env.THC_MEETING_POLL_MS): number {
   if (!env) return 5000;
@@ -293,10 +307,13 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   // ws 推 council_message 事件→增量管道直喂（seen 同集去重·renderNewRows 形照守·append-only 语义保持）
   const tuiWsUrl = resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL);
   const chunkLive = new Map<string, string>();   // 0.9.19：chunk 活行态（ref_msg_id→buffer·done 清——单活行最新流照 CC 形态）
+  const activityLive = new Map<string, string>();   // §1617 件三：席位活动简述态（seat→label·chunk 达清——即焚零落史）
   if (tuiWsUrl) {
     const u = new URL(tuiWsUrl);
     let wsRetry = 0;
     let wsOn = false;
+    let lastErrCode = '';    // §1617 件二：腿态分报（error code 记忆→close 分报）
+    let prevWasRefused = false;   // 断线腿态记忆（恢复对称行消费·件二四文案）
     tuiWsState = 'reconnecting';   // §1606 件①：连接中归重试族（首绘后态转换行补示真态）
     const wsStateLine = (s: string): void => { out(`${C_GRAY}${s}${C_RESET}`); rl.prompt(); };
     const tuiWsConnect = (): void => {
@@ -315,7 +332,9 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           wsOn = true; wsRetry = 0;
           tuiWsState = 'connected'; tuiWsRetryCount = 0;   // §1606 件①：态转 ws 在役（状态行标注随转换行直解）
           buf = buf.subarray(headEnd + 4);
-          wsStateLine(`〔连接〕ws 在役（直连级即时感·poll 兜底并存照役）`);
+          // §1617 件一+件二：恢复对称形（「恢复」词面族统一——断线腿态记忆消费：隧道断恢复/会话断恢复·重试次数可视）
+          wsStateLine(prevWasRefused ? wsLegStateLine('ECONNREFUSED', 'up', tuiWsRetryCount) : wsLegStateLine('', 'up', tuiWsRetryCount));
+          prevWasRefused = false;
         }
         for (;;) {
           if (buf.length < 2) break;
@@ -325,12 +344,25 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           if (buf.length < off + len) break;
           if ((buf[0]! & 0x0f) === 0x1) {
             try {
-              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown };
-              if (ev.type === 'council_chunk') {
+              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown; phase?: unknown; summary?: unknown };
+              if (ev.type === 'council_activity') {
+                // §1617 件三（DEM-062）：席位活动简述行（daemon 相位级上报→等待期可视——66s 生成期
+                // 焦虑直治·即焚零落史零落 seen·活行 \r 重绘单行态照 chunk 族·chunk delta 达=该席活动终清）
+                const seat = String(ev.seat ?? '');
+                const phase = String(ev.phase ?? '');
+                const summary = String(ev.summary ?? '').slice(0, 80);
+                if (seat && (phase === 'thinking' || phase === 'tool_use')) {
+                  const label = activityLabel(seat, phase, summary);
+                  activityLive.set(seat, label);
+                  process.stdout.write(`\r${C_CLEAREOL}${C_GRAY}· ${label}${C_RESET}`);
+                }
+              } else if (ev.type === 'council_chunk') {
                 // 0.9.19：chunk 流式活行（daemon chunk 事件→活行 \r 重绘打字机质感——零入史零落 seen/journal
                 // 照 renderChunkLive 形注·正式信照役 council_message 落史行零双行；done=活行清+prompt 恢复；
                 // 活行期 prompt 被覆盖=秒级短窗瞬态如实注·零过度工程）
                 const rid = String(ev.ref_msg_id ?? '');
+                const cSeat = String(ev.seat ?? '');
+                if (cSeat) activityLive.delete(cSeat);   // §1617 件三：chunk 达=该席活动简述终（打字机流接管活行）
                 if (rid) {
                   if (ev.done === true) {
                     chunkLive.delete(rid);
@@ -339,7 +371,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                   } else {
                     const acc = (chunkLive.get(rid) ?? '') + String(ev.delta ?? '');
                     chunkLive.set(rid, acc);
-                    process.stdout.write(`\r${C_CLEAREOL}${renderChunkLive({ msgId: rid, buffer: acc, from: String(ev.seat ?? 'daemon') })}`);
+                    process.stdout.write(`\r${C_CLEAREOL}${renderChunkLive({ msgId: rid, buffer: acc, from: cSeat || 'daemon' })}`);
                   }
                 }
               } else if (ev.type === 'council_message' && ev.message) {
@@ -355,11 +387,15 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           buf = buf.subarray(off + len);
         }
       });
-      sock.on('error', () => { /* error 面=close 接管 */ });
+      sock.on('error', (e: NodeJS.ErrnoException) => { lastErrCode = String(e.code ?? ''); /* §1617 件二：code 记忆（close 分报消费） */ });
       sock.on('close', () => {
         wsOn = false;
         tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;   // §1606 件①：态转断线重试（poll 兜底照役并行）
-        wsStateLine(`〔连接〕ws 断线——重试 ${wsRetry + 1}（poll 兜底照役·指数退避）`);
+        // §1617 件二：腿态分报四文案（CPO 定形照录·wsLegStateLine 纯函数消费）——ECONNREFUSED=
+        // 本地隧道断开·其余（ECONNRESET/握手失败/心跳超时）=ws 会话断开（close 统一面零双行如实注）
+        prevWasRefused = lastErrCode === 'ECONNREFUSED';
+        wsStateLine(wsLegStateLine(lastErrCode, 'down'));
+        lastErrCode = '';
         const wait = Math.min(2000 * 2 ** wsRetry, 60_000);
         wsRetry++;
         setTimeout(tuiWsConnect, wait);
