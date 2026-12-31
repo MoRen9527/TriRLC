@@ -4,8 +4,8 @@
 // 入口形定谳=THC 命令形（§1405 顶层化第五模式+§1409 词面终定+§1416 过配裁全摘·终定正形卡=
 // thc --meeting --supreme·**别名表全摘只认 supreme 正形**——tophigh/hightop/summit 输入=无效词
 // 报错非开门）；定形卷 §六① 对表：API 为正身·thc 为入口增强。
-// 鉴权：env THC_TOS_TOKEN（x-tos-caller: ceo + x-tos-caller-token 双头·token 配置
-// 指引零值面进包——D-46 照守）；base URL：env THC_TOS_BASE_URL 缺省 127.0.0.1:8708。
+// 鉴权：env THC_TCOS_TOKEN（x-tos-caller: ceo + x-tos-caller-token 双头·token 配置
+// 指引零值面进包——D-46 照守）；base URL：env THC_TCOS_BASE_URL 缺省 127.0.0.1:8708。
 // HTTP client 注入缝（fetchFn·测试面 mock 形）；单命令族=今日必达锚（CEO 手测=验收
 // 主线）；REPL 极简对话形=尽力档候随。
 
@@ -115,8 +115,8 @@ export const MEETING_USAGE = [
   '      流转推进（POST /v1/council/messages/:id/state·合法迁移表 fail-closed）',
   '      （域显式形 thc tcos --meeting …照通·旧形 thc tos --meeting …=过渡期别名照守）',
   '',
-  'Env: THC_TOS_TOKEN（必配·x-tos-caller-token 值面·零值面进包照守）·',
-  '     THC_TOS_BASE_URL（缺省 http://127.0.0.1:8708）·from_seat=ceo（CLI 交互面）',
+  'Env: THC_TCOS_TOKEN（必配·x-tos-caller-token 值面·零值面进包照守）·',
+  '     THC_TCOS_BASE_URL（缺省 http://127.0.0.1:8708）·from_seat=ceo（CLI 交互面）',
 ].join('\n');
 
 /** --meeting/--supreme 旗后 argv 解析（命令族 MVP 映射·CTO 合流令 ③·§1405 三语义扩形）。 */
@@ -396,8 +396,8 @@ export interface MeetingCliDeps {
   /** debug 开关显式注入（测试缝·缺省读 env THC_MEETING_DEBUG·缺省 off）。 */
   debug?: boolean;
   fetchFn?: typeof fetch;
-  baseUrl?: string;              // 缺省 env THC_TOS_BASE_URL ?? http://127.0.0.1:8708
-  token?: string;                // 缺省 env THC_TOS_TOKEN（值面零进包·双头鉴权）
+  baseUrl?: string;              // 缺省 env THC_TCOS_BASE_URL ?? http://127.0.0.1:8708
+  token?: string;                // 缺省 env THC_TCOS_TOKEN（值面零进包·双头鉴权）
   fromSeat?: string;             // 缺省 'ceo'（CLI 交互面）
 }
 
@@ -409,7 +409,7 @@ export interface MeetingCliResult {
 }
 
 function headers(deps: MeetingCliDeps): Record<string, string> {
-  const token = deps.token ?? process.env.THC_TOS_TOKEN ?? '';
+  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? '';
   return {
     'content-type': 'application/json',
     'x-tos-caller': deps.fromSeat ?? 'ceo',
@@ -418,7 +418,7 @@ function headers(deps: MeetingCliDeps): Record<string, string> {
 }
 
 function baseUrl(deps: MeetingCliDeps): string {
-  return (deps.baseUrl ?? process.env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
+  return (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
 }
 
 async function callTos(deps: MeetingCliDeps, method: string, path: string, body?: unknown): Promise<MeetingCliResult> {

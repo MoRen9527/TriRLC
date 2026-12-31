@@ -1,10 +1,10 @@
 // ── thc board 读写入口（§1581 board 独立构件·CLI 面②）──
 // 形=thc --board get/set 顶层族（照 --meeting 顶层化先例·域隐含 tcos）——DEM-061 第三屏读写底座
 // （TUI 第三屏投影候 CPO keys 定形·CLI 通道先行）。server 侧零代写（seat 恒取 caller 双头）——
-// CLI 交互面 seat=--seat 旗缺省 ceo（现役 meeting 面 from_seat 同族·env THC_TOS_CALLER 覆写）。
+// CLI 交互面 seat=--seat 旗缺省 ceo（现役 meeting 面 from_seat 同族·env THC_TCOS_CALLER 覆写）。
 // entry=set 动作 JSON 字串参数（CLI 面预校验合法 JSON+对象形——零 422 盲发）·size 限 server 侧
 // 照役（TCOS_COUNCIL_BOARD_ENTRY_MAX_BYTES 缺省 4096）。
-// 鉴权/env：THC_TOS_TOKEN（x-tos-caller-token 值面·零值面进包 D-46 照守）·THC_TOS_BASE_URL
+// 鉴权/env：THC_TCOS_TOKEN（x-tos-caller-token 值面·零值面进包 D-46 照守）·THC_TCOS_BASE_URL
 // （缺省 http://127.0.0.1:8708）——与 thc-meeting 同 env 键族零第二真源。
 // 测试面：parseBoardArgs/runBoardAction 注入缝（fetchFn·白盒零真网）。
 
@@ -33,8 +33,8 @@ export const BOARD_USAGE = [
   '  --room <room>     房间名（缺省 room）',
   '  --seat <seat>     写入席名（缺省 ceo·server 零代写=seat 恒取 caller 双头）',
   '',
-  'Env: THC_TOS_TOKEN（必配·零值面进包照守）·THC_TOS_BASE_URL（缺省 http://127.0.0.1:8708）',
-  '     THC_TOS_CALLER（seat 缺省覆写·缺省 ceo）',
+  'Env: THC_TCOS_TOKEN（必配·零值面进包照守）·THC_TCOS_BASE_URL（缺省 http://127.0.0.1:8708）',
+  '     THC_TCOS_CALLER（seat 缺省覆写·缺省 ceo）',
 ].join('\n');
 
 /** 参数旗取（--room/--seat 重复旗末值胜·零未知旗硬拒照 meeting 族形）。 */
@@ -63,7 +63,7 @@ export function parseBoardArgs(argv: string[]): BoardParseOk | BoardParseError {
     let entry: unknown;
     try { entry = JSON.parse(raw); } catch (e) { return { ok: false, reason: `entry 非合法 JSON（${e instanceof Error ? e.name : 'Error'}）——零 422 盲发照守` }; }
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { ok: false, reason: 'entry 须为对象形 JSON（server 422 同判据预校验）' };
-    const seat = flagValue(argv, '--seat')?.trim() || process.env.THC_TOS_CALLER?.trim() || 'ceo';
+    const seat = flagValue(argv, '--seat')?.trim() || process.env.THC_TCOS_CALLER?.trim() || 'ceo';
     return { ok: true, command: { mode: 'board', action: { type: 'set', room, seat, entry: entry as Record<string, unknown> } } };
   }
   return { ok: false, reason: `未知动作「${verb || '(空)'}」——get|set 二族\n\n${BOARD_USAGE}` };
@@ -71,13 +71,13 @@ export function parseBoardArgs(argv: string[]): BoardParseOk | BoardParseError {
 
 export interface BoardCliDeps {
   fetchFn?: typeof fetch;
-  baseUrl?: string;              // 缺省 env THC_TOS_BASE_URL ?? http://127.0.0.1:8708
-  token?: string;                // 缺省 env THC_TOS_TOKEN（值面零进包·双头鉴权）
+  baseUrl?: string;              // 缺省 env THC_TCOS_BASE_URL ?? http://127.0.0.1:8708
+  token?: string;                // 缺省 env THC_TCOS_TOKEN（值面零进包·双头鉴权）
   log?: (s: string) => void;
 }
 
 function boardHeaders(deps: BoardCliDeps, seat: string): Record<string, string> {
-  const token = deps.token ?? process.env.THC_TOS_TOKEN ?? '';
+  const token = deps.token ?? process.env.THC_TCOS_TOKEN ?? '';
   return {
     'content-type': 'application/json',
     'x-tos-caller': seat,
@@ -86,7 +86,7 @@ function boardHeaders(deps: BoardCliDeps, seat: string): Record<string, string> 
 }
 
 function baseUrl(deps: BoardCliDeps): string {
-  return (deps.baseUrl ?? process.env.THC_TOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
+  return (deps.baseUrl ?? process.env.THC_TCOS_BASE_URL ?? 'http://127.0.0.1:8708').replace(/\/$/, '');
 }
 
 function hhmm(ts: string | undefined): string {
@@ -112,7 +112,7 @@ export async function runBoardAction(action: BoardAction, deps: BoardCliDeps = {
   if (action.type === 'get') {
     let resp: Response;
     try {
-      resp = await doFetch(`${base}/v1/council/board?room=${encodeURIComponent(action.room)}`, { headers: boardHeaders(deps, process.env.THC_TOS_CALLER?.trim() || 'ceo') });
+      resp = await doFetch(`${base}/v1/council/board?room=${encodeURIComponent(action.room)}`, { headers: boardHeaders(deps, process.env.THC_TCOS_CALLER?.trim() || 'ceo') });
     } catch (e) {
       return { exitCode: 1, output: `〔board〕读败（${e instanceof Error ? e.name : 'Error'}）——server 达性候查（${base}）` };
     }
