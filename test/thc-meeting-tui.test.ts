@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, encodePongFrame, encodeCloseFrame, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, encodePongFrame, encodeCloseFrame, parseWsFrames, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 import { seatColor, C_WHITE, isTestKind, renderNewRows, renderMarkdownAnsi } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
@@ -604,11 +604,11 @@ test('TT-Za encodePongFrame/closeFrame：0xA/0x88 FIN 掩码帧+掩码解 roundt
 test('TT-Zb 帧循环 opcode 分派面：0x9 ping→pong 回写+0xA 静默+0x8 close 收尾（源级三型+text 零回归）', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
-  assert.ok(src.includes('opcode === 0x9'), 'ping 分支在（§1639 修形①）');
-  assert.ok(src.includes('encodePongFrame(buf.subarray(off, off + len))'), 'pong 回写面（payload 照回）');
-  assert.ok(src.includes('opcode === 0xA'), 'pong 静默分支在（修形②）');
-  assert.ok(src.includes('opcode === 0x8'), 'close 分支在（修形③候定面）');
-  assert.ok(src.includes("opcode === 0x1"), 'text 事件面照守（council_message/chunk/activity 三型零回归基座）');
+  assert.ok(src.includes('f.opcode === 0x9'), 'ping 分支在（§1639 修形①·0.9.27 消费形）');
+  assert.ok(src.includes('encodePongFrame(f.payload)'), 'pong 回写面（payload 照回·0.9.27 消费形）');
+  assert.ok(src.includes('f.opcode === 0xA'), 'pong 静默分支在（修形②）');
+  assert.ok(src.includes('f.opcode === 0x8'), 'close 分支在（修形③候定面）');
+  assert.ok(src.includes('f.opcode === 0x1'), 'text 事件面照守（三型零回归基座·0.9.27 消费形）');
   // 长连保持判据=pong 帧达（mock server 心跳 ping→客户端 pong→server 零踢全周期活——90s 实窗=部署活体面如实注·白盒=pong 帧达判据）
   const { encodePongFrame: _ep } = { encodePongFrame };
   assert.ok(typeof encodePongFrame === 'function', '编码器白盒 export 在');

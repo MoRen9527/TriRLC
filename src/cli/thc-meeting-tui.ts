@@ -194,6 +194,34 @@ export function encodeCloseFrame(payload: Buffer): Buffer {
   return Buffer.concat([header, mask, masked]);
 }
 
+/** §1644 0.9.27：ws 帧解析（缓冲管理标准形——buf 追加缓冲→按帧头长度切分完整帧→残帧留缓冲
+ *  下拍续读·粘包多帧一次切多帧·126 扩展头残帧照守。TCP 分帧边界实证面白盒直测形。 */
+export interface ParsedWsFrames {
+  frames: Array<{ opcode: number; payload: Buffer }>;
+  rest: Buffer;
+}
+
+export function parseWsFrames(buf: Buffer): ParsedWsFrames {
+  const frames: ParsedWsFrames['frames'] = [];
+  let off = 0;
+  for (;;) {
+    if (buf.length - off < 2) break;
+    const opcode = buf[off]! & 0x0f;
+    let len = buf[off + 1]! & 0x7f;
+    let hdrLen = 2;
+    if (len === 126) {
+      if (buf.length - off < 4) break;   // 扩展头残帧留
+      len = buf.readUInt16BE(off + 2);
+      hdrLen = 4;
+    }
+    const total = hdrLen + len;
+    if (buf.length - off < total) break;   // 残帧留缓冲下拍续读（TCP 分帧边界照守）
+    frames.push({ opcode, payload: buf.subarray(off + hdrLen, off + total) });
+    off += total;
+  }
+  return { frames, rest: buf.subarray(off) };
+}
+
 /** 轮询间隔解析（env THC_MEETING_POLL_MS·缺省 5000·显式恒覆盖·非法落缺省·下限 1s 防打爆）。 */
 export function resolvePollMs(env: string | undefined = process.env.THC_MEETING_POLL_MS): number {
   if (!env) return 5000;
@@ -345,7 +373,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       const sock = net.connect(Number(u.port || 80), u.hostname, () => {
         sock.write(`GET ${u.pathname || '/v1/council/ws'} HTTP/1.1\r\nHost: ${u.hostname}:${u.port || 80}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
       });
-      let buf = Buffer.alloc(0);
+      let buf: Buffer = Buffer.alloc(0);
       sock.on('data', (c: Buffer) => {
         buf = Buffer.concat([buf, c]);
         if (!wsOn) {
@@ -360,34 +388,27 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           wsStateLine(prevWasRefused ? wsLegStateLine('ECONNREFUSED', 'up', tuiWsRetryCount) : wsLegStateLine('', 'up', tuiWsRetryCount));
           prevWasRefused = false;
         }
-        for (;;) {
-          if (buf.length < 2) break;
-          let len = buf[1]! & 0x7f;
-          let off = 2;
-          if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
-          if (buf.length < off + len) break;
-          const opcode = buf[0]! & 0x0f;
-          if (opcode === 0x9) {
+        const parsed = parseWsFrames(buf);   // §1644 0.9.27：帧解析缓冲管理（残帧留 rest 下拍续读·粘包多帧一次切·126 扩展照守）
+        buf = parsed.rest;
+        for (const f of parsed.frames) {
+          if (f.opcode === 0x9) {
             // §1639 修形①：ping→pong（0xA 掩码帧·客户端→server 掩码必带 §5.3——ping payload 照回·server 90s 超时踢循环根因销证）
-            sock.write(encodePongFrame(buf.subarray(off, off + len)));
-            buf = buf.subarray(off + len);
+            sock.write(encodePongFrame(f.payload));
             continue;
           }
-          if (opcode === 0xA) {
+          if (f.opcode === 0xA) {
             // §1639 修形②：pong 收=静默记（客户端零超时判·server 判侧照守）
-            buf = buf.subarray(off + len);
             continue;
           }
-          if (opcode === 0x8) {
+          if (f.opcode === 0x8) {
             // §1639 修形③：close 优雅响应（close 回写+socket 收尾·候定面照录轻铸——零 destroy 硬断）
-            sock.write(encodeCloseFrame(buf.subarray(off, off + len)));
+            sock.write(encodeCloseFrame(f.payload));
             sock.end();
-            buf = buf.subarray(off + len);
             continue;
           }
-          if (opcode === 0x1) {
+          if (f.opcode === 0x1) {
             try {
-              const ev = JSON.parse(buf.subarray(off, off + len).toString('utf8')) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown; phase?: unknown; summary?: unknown };
+              const ev = JSON.parse(f.payload.toString('utf8')) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown; phase?: unknown; summary?: unknown };
               if (ev.type === 'council_activity') {
                 // §1617 件三（DEM-062）：席位活动简述行（daemon 相位级上报→等待期可视——66s 生成期
                 // 焦虑直治·即焚零落史零落 seen·活行 \r 重绘单行态照 chunk 族·chunk delta 达=该席活动终清）
@@ -427,7 +448,6 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
               }
             } catch { /* 非法事件零炸照守 */ }
           }
-          buf = buf.subarray(off + len);
         }
       });
       sock.on('error', (e: NodeJS.ErrnoException) => { lastErrCode = String(e.code ?? ''); /* §1617 件二：code 记忆（close 分报消费） */ });
