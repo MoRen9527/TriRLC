@@ -115,6 +115,8 @@ export interface CouncilAcpDeps {
   chunkPost?: (payload: CouncilChunkPayload) => void;
   /** 席位活动注入缝（§1617 件三·缺省=POST /v1/council/activity fire-and-forget 即焚——失败零阻主链照守）。 */
   activityPost?: (payload: CouncilActivityPayload) => void;
+  /** seen 持久化路径注入缝（§1622 急修 A·缺省 os.tmpdir()/council-acp-<feedSeat>-seen.json）。 */
+  seenPath?: string;
   /** pid 锁文件路径注入缝（白盒双实例案·缺省 os.tmpdir()/council-acp-<feedSeat>.lock）。 */
   lockPath?: string;
   /** pid 存活断言注入缝（白盒双实例案·缺省 process.kill(pid,0) 探活）。 */
@@ -229,12 +231,30 @@ export async function feedAndCollect(
 }
 
 /** 单拍轮询（拉新→滤→seen 去重→喂入席→应答回收——纯注入缝白盒主案·feedOne 注入缝=喂入串行链接线形·缺省内建直喂）。 */
+/** seen 持久化基元（§1622 急修 A·红检面——落盘 JSON restart 载入·增量基线恢复·cap FIFO 防无限涨）。
+ *  非法/缺文件=零载零炸降级·超限=旧头裁尾留（新件保留）。 */
+export const SEEN_PERSIST_MAX = 4000;
+
+export function loadSeen(seenPath: string): Set<string> {
+  try {
+    const arr = JSON.parse(fs.readFileSync(seenPath, 'utf8')) as unknown;
+    if (!Array.isArray(arr)) return new Set();
+    return new Set(arr.filter((x): x is string => typeof x === 'string').slice(-SEEN_PERSIST_MAX));
+  } catch { return new Set(); }
+}
+
+export function persistSeen(seen: Set<string>, seenPath: string): void {
+  try { fs.writeFileSync(seenPath, JSON.stringify([...seen].slice(-SEEN_PERSIST_MAX))); } catch { /* 落盘败零阻主链（bootAt 窗双保险照守） */ }
+}
+
 export async function runCouncilPollOnce(
   cfg: CouncilAcpConfig,
   client: AcpClientLike,
   seen: Set<string>,
   deps: CouncilAcpDeps = {},
   feedOne?: (msg: FeedMessage) => Promise<number>,
+  bootAt?: string,
+  onSeenAdd?: (id: string) => void,
 ): Promise<{ polled: number; fed: number; replied: number; error?: string }> {
   const doFetch = deps.fetchFn ?? fetch;
   const base = cfg.baseUrl.replace(/\/$/, '');
@@ -252,15 +272,23 @@ export async function runCouncilPollOnce(
   // ——名录真源=council-members.json（缺省正形）·caller 键名面=写入面席名（authorized-seats 同形）
   const knownSeats = new Set<string>(['room', ...DEFAULT_KNOWN_SEATS, cfg.callerSeat, ...cfg.seatBinding.keys(), ...cfg.callerSeatNames]);
   const view = filterFeedView(rows, cfg.feedSeat, knownSeats);
+  // §1622 急修 B：bootAt 时间戳窗（daemon 启动时刻后=候选·历史零重放——restart 风暴止血独立面；
+  // 零 created_at 件照入（真新件后到必带时戳·过渡零时戳件零堵）·缺省 bootAt 零滤（测试面现役零破））
   const fresh = view.filter((r) => {
     const id = String(r.msg_id ?? r.id ?? '');
-    return id && !seen.has(id);
+    if (!id || seen.has(id)) return false;
+    if (bootAt) {
+      const createdAt = String(r.created_at ?? '');
+      if (createdAt && createdAt <= bootAt) return false;   // ISO 字典序=时序（历史件堵）
+    }
+    return true;
   });
   let fed = 0;
   let replied = 0;
   for (const r of fresh) {
     const id = String(r.msg_id ?? r.id ?? '');
     seen.add(id);
+    onSeenAdd?.(id);   // §1622 急修 A：add 即持久化（崩安最大化·200 重放=200 小写可容）
     if (String(r.from_seat ?? '') === cfg.feedSeat) continue;   // 自己发的零回喂（回环守卫）
     const msg: FeedMessage = {
       msgId: id,
@@ -295,7 +323,13 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
   process.once('SIGINT', () => { lock.clear(); process.exit(0); });
   process.once('exit', lock.clear);
   log(`〔council-acp〕pid 锁守卫就位（${deps.lockPath ?? path.join(os.tmpdir(), `council-acp-${cfg.feedSeat}.lock`)}·pid=${process.pid}）`);
-  const seen = new Set<string>();
+  // §1622 急修 A：seen 持久化（落盘 JSON restart 载入·增量基线恢复——restart 后历史零重放基线面）
+  const seenFile = deps.seenPath ?? path.join(os.tmpdir(), `council-acp-${cfg.feedSeat}-seen.json`);
+  const seen = loadSeen(seenFile);
+  if (seen.size) log(`〔council-acp〕seen 基线恢复（${seen.size} 件·${seenFile}）`);
+  const persistSeenNow = (): void => persistSeen(seen, seenFile);
+  // §1622 急修 B：bootAt 时间戳窗（daemon 启动时刻——tick 候选滤 created_at>bootAt·历史零重放独立止血面）
+  const bootAt = new Date().toISOString();
   let retry = 0;
   let client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, binding.cwd || cfg.dshCwd, binding.profile);
   // 连接态机（连/断/重连·指数退避封顶 60s）
@@ -326,7 +360,7 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
     if (ticking) return;   // 拍互斥：上拍喂入未完=跳拍（信零丢——seen 未记下拍重拉）
     ticking = true;
     try {
-      const r = await runCouncilPollOnce(cfg, client, seen, deps, feedOne);
+      const r = await runCouncilPollOnce(cfg, client, seen, deps, feedOne, bootAt, persistSeenNow);
       if (r.error) log(`〔council-acp〕拍错（${r.error}）`);
       else if (r.fed || r.replied) log(`〔council-acp〕拍读数：拉 ${r.polled}·喂 ${r.fed}·回 ${r.replied}`);
     } finally { ticking = false; }
@@ -374,6 +408,7 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
                 const id = String(m.msg_id ?? m.id ?? '');
                 if (id && !seen.has(id) && String(m.from_seat ?? '') !== cfg.feedSeat) {
                   seen.add(id);   // ws 通道 seen 同集（poll 兜底零重复喂）
+                  persistSeenNow();   // §1622 急修 A：ws add 即持久化（崩安同族）
                   void feedOne({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: String(m.subject ?? ''), body: m.body === undefined || m.body === null ? undefined : String(m.body) }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));   // 挂喂入串行链（与 poll 同链零并发喂·回收形统一 feedAndCollect——0.9.19 双通道共链）
                 }
               }

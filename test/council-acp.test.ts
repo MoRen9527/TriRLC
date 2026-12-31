@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpClient, parseSeatBinding } from '../src/council-acp/acp-client.js';
-import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames, feedAndCollect, createFeedChain, acquireDaemonPidLock } from '../src/council-acp/daemon.js';
+import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames, feedAndCollect, createFeedChain, acquireDaemonPidLock, loadSeen, persistSeen, SEEN_PERSIST_MAX } from '../src/council-acp/daemon.js';
 
 // ── CA-A 连接态机族 ──
 
@@ -403,4 +403,89 @@ test('CA-I2 acp-client 相位转换节流（真 prompt 面·白盒旁路）：th
   c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { stopReason: 'end_turn' } }));
   const r = await pr;
 
+});
+
+// ── CA-J §1622 红检双修族（A=seen 持久化+B=bootAt 时间戳窗）──
+
+test('CA-J1 急修 B bootAt 时间戳窗：历史件零喂/新件喂/零 created_at 照入/缺省零滤（restart 零重放独立止血）', async () => {
+  const bootAt = '2026-12-31T12:00:00.000Z';
+  const rows = [
+    { msg_id: 'hist-1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '历史件', body: 'x', created_at: '2026-12-31T11:59:00.000Z' },
+    { msg_id: 'new-1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '新件', body: 'y', created_at: '2026-12-31T12:01:00.000Z' },
+    { msg_id: 'nots-1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '零时戳件', body: 'z' },
+  ];
+  const mkFetch = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: rows }) })) as unknown as typeof fetch;
+  const { client, prompts } = mkMockClient(['收']);
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const seen = new Set<string>();
+  const r = await runCouncilPollOnce(cfg, client, seen, { fetchFn: mkFetch }, undefined, bootAt);
+  assert.equal(r.fed, 2, '历史件堵+新件/零时戳件入（bootAt 窗两态）');
+  assert.ok(!seen.has('hist-1') === false || prompts.every((p) => p.subject !== '历史件'), '历史件零喂');
+  assert.ok(prompts.some((p) => p.subject === '新件') && prompts.some((p) => p.subject === '零时戳件'), '新件+零时戳件照入');
+  // 缺省 bootAt=零滤（现役案零破）——bootAt 堵件零 seen 记（堵≠记·cap 节约形）→缺省零滤面该件可入；
+  // 真 daemon 面恒传 bootAt（start 第 6 参恒在）·此态=测试/直调面如实注
+  const r2 = await runCouncilPollOnce(cfg, client, seen, { fetchFn: mkFetch });
+  assert.equal(r2.fed, 1, '缺省零滤面=bootAt 堵件（零 seen 记）可入（堵≠记语义·真 daemon 恒传零现）');
+  const r3 = await runCouncilPollOnce(cfg, client, seen, { fetchFn: mkFetch });
+  assert.equal(r3.fed, 0, '第二拍起 seen 全记零重喂（零滤面 seen 去重照守）');
+});
+
+test('CA-J2 急修 A seen 持久化：loadSeen/persistSeen roundtrip+cap FIFO+非法降级+poll onSeenAdd 面断言', async () => {
+  const { mkdtempSync, rmSync, existsSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'caj2-'));
+  const seenPath = join(dir, 'seen.json');
+  try {
+    // persist→load roundtrip
+    const s = new Set(['a', 'b', 'c']);
+    persistSeen(s, seenPath);
+    assert.ok(existsSync(seenPath), '落盘在');
+    assert.deepEqual([...loadSeen(seenPath)].sort(), ['a', 'b', 'c'], '载入 roundtrip');
+    // cap FIFO（超限旧头裁）
+    const big = new Set(Array.from({ length: SEEN_PERSIST_MAX + 100 }, (_, i) => `id-${i}`));
+    persistSeen(big, seenPath);
+    const loaded = loadSeen(seenPath);
+    assert.equal(loaded.size, SEEN_PERSIST_MAX, 'cap 上限裁形');
+    assert.ok(loaded.has(`id-${SEEN_PERSIST_MAX + 99}`) && !loaded.has('id-0'), 'FIFO=旧头裁尾留（新件保留）');
+    // 非法/缺文件=零载降级
+    (await import('node:fs')).writeFileSync(seenPath, 'not-json');
+    assert.equal(loadSeen(seenPath).size, 0, '非法 JSON=零载零炸');
+    assert.equal(loadSeen(join(dir, 'missing.json')).size, 0, '缺文件=零载');
+    // poll onSeenAdd 面断言（add 即持久化面）
+    const adds: string[] = [];
+    const rows = [{ msg_id: 'p-1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: 'x', body: 'y', created_at: '2026-12-31T13:00:00.000Z' }];
+    const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: rows }) })) as unknown as typeof fetch;
+    const { client } = mkMockClient(['收']);
+    const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+    cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+    await runCouncilPollOnce(cfg, client, new Set(), { fetchFn }, undefined, '2026-12-31T12:00:00.000Z', (id) => adds.push(id));
+    assert.deepEqual(adds, ['p-1'], 'add 即回调（onSeenAdd 面——daemon 侧 persist 挂点）');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CA-J3 restart→零重放组合断言（门禁一）：seen 基线载入+bootAt 窗双保险——历史 200 面构造零喂', async () => {
+  // 构造 restart 场景：旧 daemon 周期 seen 件落盘→新 daemon restart 载入→tick 拉历史全谱零喂
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'caj3-'));
+  const seenPath = join(dir, 'seen.json');
+  try {
+    const histIds = Array.from({ length: 200 }, (_, i) => `hist-${i}`);   // LIMIT 200 全谱面
+    const nowIso = new Date().toISOString();
+    persistSeen(new Set(histIds), seenPath);   // 旧 daemon 期持久化
+    const bootAt = nowIso;   // restart 时刻
+    const rows = histIds.map((id, i) => ({ msg_id: id, from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: `历史 ${i}`, body: 'x', created_at: new Date(Date.now() - 60_000).toISOString() }));   // 历史件（restart 前）
+    const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: rows }) })) as unknown as typeof fetch;
+    const seen = loadSeen(seenPath);   // 新 daemon 载入基线
+    assert.equal(seen.size, 200, '基线全量载入');
+    const { client, prompts } = mkMockClient(['收']);
+    const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+    cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+    const r = await runCouncilPollOnce(cfg, client, seen, { fetchFn }, undefined, bootAt);
+    assert.equal(r.fed, 0, 'restart 后历史 200 面零喂（A seen 基线+B bootAt 窗双保险·风暴零重放）');
+    assert.equal(prompts.length, 0, '零 prompt 调（历史全谱堵死）');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
