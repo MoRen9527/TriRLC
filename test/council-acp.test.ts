@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpClient, parseSeatBinding } from '../src/council-acp/acp-client.js';
-import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames, feedAndCollect, createFeedChain, acquireDaemonPidLock, loadSeen, persistSeen, SEEN_PERSIST_MAX } from '../src/council-acp/daemon.js';
+import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames, feedAndCollect, createFeedChain, acquireDaemonPidLock, loadSeen, persistSeen, SEEN_PERSIST_MAX, reChainDepth, isProclamation } from '../src/council-acp/daemon.js';
 
 // ── CA-A 连接态机族 ──
 
@@ -488,4 +488,58 @@ test('CA-J3 restart→零重放组合断言（门禁一）：seen 基线载入+b
     assert.equal(r.fed, 0, 'restart 后历史 200 面零喂（A seen 基线+B bootAt 窗双保险·风暴零重放）');
     assert.equal(prompts.length, 0, '零 prompt 调（历史全谱堵死）');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── CA-K §1622 续 0.9.24 三修族（链深拒喂+宣言零喂+正常问答照达）──
+
+test('CA-K1 修形① re 链深判定：链 1/2 可容·链 3 拒面·谱缺止·环堵（reChainDepth 纯函数全谱）', () => {
+  const map = new Map<string, string>([
+    ['b1', '正题'],                      // 链 0 源
+    ['b2', 're: @ceo #b1'],              // 链 1
+    ['b3', 're: @x #b2'],                // 链 2
+    ['b4', 're: @x #b3'],                // 链 3（拒面）
+    ['b5', 're: @x #missing'],           // 谱缺=链 1 止
+    ['loop-1', 're: @x #loop-2'],
+    ['loop-2', 're: @x #loop-1'],        // 谱环
+  ]);
+  assert.equal(reChainDepth('正题', map), 0, '非 re: 形=链 0');
+  assert.equal(reChainDepth('re: @ceo #b1', map), 1, '链 1');
+  assert.equal(reChainDepth('re: @x #b2', map), 2, '链 2（可容面）');
+  assert.equal(reChainDepth('re: @x #b3', map), 3, '链 3（拒面）');
+  assert.equal(reChainDepth('re: @x #b4', map), 4, '链 4（拒面·>2 恒拒）');
+  assert.equal(reChainDepth('re: @x #missing', map), 1, '谱缺=链 1 止（单件自足）');
+  assert.ok(reChainDepth('re: @x #loop-1', map) <= 3, '谱环堵（visited 零死循环）');
+});
+
+test('CA-K2 修形② 宣言件判定：四词面+无问=true·有问/有令形动词/零词面=false（isProclamation 全谱）', () => {
+  assert.equal(isProclamation('留档', '已阅，零动作'), true, '特征词面+无问=宣言');
+  assert.equal(isProclamation('收执不复执', '本件留档'), true, '收执词面=宣言');
+  assert.equal(isProclamation('留档', '这个怎么办？'), false, '有问=非宣言');
+  assert.equal(isProclamation('留档', '请回复确认'), false, '令形动词=非宣言（请/回复）');
+  assert.equal(isProclamation('随手一句', '今天天气不错'), false, '零特征词面=非宣言');
+  assert.equal(isProclamation('已阅', '处理一下这个'), false, '令形（处理）=非宣言（零误堵问答）');
+});
+
+test('CA-K3 poll 双修接线：链 3 构造拒喂零 seen 记+宣言件记零喂+正常问答照达（门禁三合一）', async () => {
+  const bootAt = '2026-12-31T12:00:00.000Z';
+  const rows = [
+    { msg_id: 'r1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '原始问', body: '问？', created_at: '2026-12-31T12:01:00.000Z' },
+    { msg_id: 'r2', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: 're: @c-duty-cos #r1', body: '一答', created_at: '2026-12-31T12:02:00.000Z' },
+    { msg_id: 'r3', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: 're: @x #r2', body: '二答', created_at: '2026-12-31T12:03:00.000Z' },
+    { msg_id: 'r4', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: 're: @x #r3', body: '三答', created_at: '2026-12-31T12:04:00.000Z' },   // 链 3 拒面
+    { msg_id: 'r5', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '留档', body: '已阅，零动作', created_at: '2026-12-31T12:05:00.000Z' },   // 宣言件
+  ];
+  const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: rows }) })) as unknown as typeof fetch;
+  const { client, prompts } = mkMockClient(['收']);
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos']]);
+  const seen = new Set<string>();
+  const subjectMap = new Map<string, string>();
+  const r = await runCouncilPollOnce(cfg, client, seen, { fetchFn }, undefined, bootAt, undefined, subjectMap);
+  const fedSubjects = prompts.map((p) => p.subject);
+  assert.ok(!seen.has('r4'), '链 3 件零 seen 记（拒喂零记可容照令·fresh 面滤）');
+  assert.ok(!fedSubjects.includes('re: @x #r3'), '链 3 零喂（re-of-re 环阻断）');
+  assert.ok(seen.has('r5') && !fedSubjects.includes('留档'), '宣言件记零喂（seen 记·零处理照令）');
+  assert.ok(fedSubjects.includes('原始问') || fedSubjects.includes('re: @c-duty-cos #r1'), '正常件照喂（问答链零误堵·链 1/2 可容）');
+  assert.ok(r.fed >= 2, `喂入面读数（链 1/2+宣言外全谱=${r.fed}）`);
 });

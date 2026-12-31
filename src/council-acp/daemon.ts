@@ -247,6 +247,39 @@ export function persistSeen(seen: Set<string>, seenPath: string): void {
   try { fs.writeFileSync(seenPath, JSON.stringify([...seen].slice(-SEEN_PERSIST_MAX))); } catch { /* 落盘败零阻主链（bootAt 窗双保险照守） */ }
 }
 
+/** §1622 续 0.9.24 修形①：re 链深判定（机器可判零语义——subject「re: @x #id」谱溯源递归）。
+ *  链深=沿 ref id 溯 subjectMap 计 re: 层数（非 re: 形=0·ref 谱缺=1·>2=re-of-re 递归链拒喂面）。
+ *  visited=环防（谱自指堵）。 */
+export function reChainDepth(subject: string, subjectMap: ReadonlyMap<string, string>): number {
+  let depth = 0;
+  let cur = subject.trim();
+  const visited = new Set<string>();
+  while (/^re: @[^#]+ #(.+)$/.test(cur) && depth <= 3) {
+    depth += 1;
+    const m = /^re: @[^#]+ #(.+)$/.exec(cur)!;
+    const ref = m[1]!.trim();
+    if (visited.has(ref)) break;   // 谱环堵
+    visited.add(ref);
+    const next = subjectMap.get(ref);
+    if (next === undefined) break;   // 谱缺=链计止（单件自足面）
+    cur = next;
+  }
+  return depth;
+}
+
+/** §1622 续 0.9.24 修形②：宣言件判定（机器可判特征·零语义——纯确认/留档特征件零喂值席 agent loop）。
+ *  三判据：①特征词面∈（四词面 CPO 照录：零动作/留档/已阅/收执不复执）②无问号（「?」「？」——有问=非宣言）
+ *  ③无令形动词词面（请/办/催/回复/执行/处置——机器可判词面集·候 CTO 认）。 */
+export function isProclamation(subject: string, body: string): boolean {
+  const text = `${subject}\n${body ?? ''}`;
+  const keywords = ['零动作', '留档', '已阅', '收执不复执'];
+  if (!keywords.some((k) => text.includes(k))) return false;
+  if (text.includes('?') || text.includes('？')) return false;
+  const orderWords = ['请', '办', '催', '回复', '执行', '处置', '处理'];
+  if (orderWords.some((k) => text.includes(k))) return false;
+  return true;
+}
+
 export async function runCouncilPollOnce(
   cfg: CouncilAcpConfig,
   client: AcpClientLike,
@@ -255,6 +288,7 @@ export async function runCouncilPollOnce(
   feedOne?: (msg: FeedMessage) => Promise<number>,
   bootAt?: string,
   onSeenAdd?: (id: string) => void,
+  subjectMap?: Map<string, string>,
 ): Promise<{ polled: number; fed: number; replied: number; error?: string }> {
   const doFetch = deps.fetchFn ?? fetch;
   const base = cfg.baseUrl.replace(/\/$/, '');
@@ -268,12 +302,15 @@ export async function runCouncilPollOnce(
     return { polled: 0, fed: 0, replied: 0, error: `council unreachable (${e instanceof Error ? e.name : 'Error'})` };
   }
   // 名录=knownSeats 注入形（0.9.13 件一·563b 销证）：缺省名录正形（DEFAULT_KNOWN_SEATS 三席）
-  // +绑定席+caller 键名面（TCOS_CALLER_TOKENS 席名集——m-cos/m-cto 等 TOS 席名信通路·值面零消费）
+  // +绑定席+caller 键名面（TCOS_CALLER_TOKENS 席名集——m-cos/m-cto 等 TCOS 席名信通路·值面零消费）
   // ——名录真源=council-members.json（缺省正形）·caller 键名面=写入面席名（authorized-seats 同形）
   const knownSeats = new Set<string>(['room', ...DEFAULT_KNOWN_SEATS, cfg.callerSeat, ...cfg.seatBinding.keys(), ...cfg.callerSeatNames]);
   const view = filterFeedView(rows, cfg.feedSeat, knownSeats);
+  // §1622 续 0.9.24：subject 谱积累（链深判定谱源——poll rows 全谱每拍刷）
+  if (subjectMap) for (const r of rows) { const id = String(r.msg_id ?? r.id ?? ''); const subj = String(r.subject ?? ''); if (id && subj) subjectMap.set(id, subj); }
   // §1622 急修 B：bootAt 时间戳窗（daemon 启动时刻后=候选·历史零重放——restart 风暴止血独立面；
   // 零 created_at 件照入（真新件后到必带时戳·过渡零时戳件零堵）·缺省 bootAt 零滤（测试面现役零破））
+  // §1622 续 0.9.24 修形①：re 链深滤（>2=re-of-re 递归链·拒喂零 seen 记可容照令——正反馈环阻断）
   const fresh = view.filter((r) => {
     const id = String(r.msg_id ?? r.id ?? '');
     if (!id || seen.has(id)) return false;
@@ -281,6 +318,7 @@ export async function runCouncilPollOnce(
       const createdAt = String(r.created_at ?? '');
       if (createdAt && createdAt <= bootAt) return false;   // ISO 字典序=时序（历史件堵）
     }
+    if (subjectMap && reChainDepth(String(r.subject ?? ''), subjectMap) > 2) return false;
     return true;
   });
   let fed = 0;
@@ -289,6 +327,8 @@ export async function runCouncilPollOnce(
     const id = String(r.msg_id ?? r.id ?? '');
     seen.add(id);
     onSeenAdd?.(id);   // §1622 急修 A：add 即持久化（崩安最大化·200 重放=200 小写可容）
+    // §1622 续 0.9.24 修形②：宣言件零喂（seen 记·零处理照令——纯确认/留档件不进 agent loop=零膨胀源）
+    if (isProclamation(String(r.subject ?? ''), String(r.body ?? ''))) continue;
     if (String(r.from_seat ?? '') === cfg.feedSeat) continue;   // 自己发的零回喂（回环守卫）
     const msg: FeedMessage = {
       msgId: id,
@@ -330,6 +370,8 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
   const persistSeenNow = (): void => persistSeen(seen, seenFile);
   // §1622 急修 B：bootAt 时间戳窗（daemon 启动时刻——tick 候选滤 created_at>bootAt·历史零重放独立止血面）
   const bootAt = new Date().toISOString();
+  // §1622 续 0.9.24：subject 谱（链深判定谱源——poll rows+ws 事件双源积累·daemon 级单源）
+  const subjectMap = new Map<string, string>();
   let retry = 0;
   let client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, binding.cwd || cfg.dshCwd, binding.profile);
   // 连接态机（连/断/重连·指数退避封顶 60s）
@@ -360,7 +402,7 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
     if (ticking) return;   // 拍互斥：上拍喂入未完=跳拍（信零丢——seen 未记下拍重拉）
     ticking = true;
     try {
-      const r = await runCouncilPollOnce(cfg, client, seen, deps, feedOne, bootAt, persistSeenNow);
+      const r = await runCouncilPollOnce(cfg, client, seen, deps, feedOne, bootAt, persistSeenNow, subjectMap);
       if (r.error) log(`〔council-acp〕拍错（${r.error}）`);
       else if (r.fed || r.replied) log(`〔council-acp〕拍读数：拉 ${r.polled}·喂 ${r.fed}·回 ${r.replied}`);
     } finally { ticking = false; }
@@ -407,9 +449,16 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
                 const m = ev.message;
                 const id = String(m.msg_id ?? m.id ?? '');
                 if (id && !seen.has(id) && String(m.from_seat ?? '') !== cfg.feedSeat) {
+                  const subj = String(m.subject ?? '');
+                  if (id && subj) subjectMap.set(id, subj);   // §1622 续 0.9.24：谱积累（ws 源）
+                  // §1622 续 0.9.24 修形①②：链深>2 拒喂+宣言件零喂（seen 记·零处理照令——ws 面零重推=add 记零重试可容）
+                  if (reChainDepth(subj, subjectMap) > 2 || isProclamation(subj, String(m.body ?? ''))) {
+                    seen.add(id); persistSeenNow();
+                    continue;
+                  }
                   seen.add(id);   // ws 通道 seen 同集（poll 兜底零重复喂）
                   persistSeenNow();   // §1622 急修 A：ws add 即持久化（崩安同族）
-                  void feedOne({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: String(m.subject ?? ''), body: m.body === undefined || m.body === null ? undefined : String(m.body) }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));   // 挂喂入串行链（与 poll 同链零并发喂·回收形统一 feedAndCollect——0.9.19 双通道共链）
+                  void feedOne({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: subj, body: m.body === undefined || m.body === null ? undefined : String(m.body) }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));   // 挂喂入串行链（与 poll 同链零并发喂·回收形统一 feedAndCollect——0.9.19 双通道共链）
                 }
               }
             } catch { /* 非法事件零炸照守 */ }
