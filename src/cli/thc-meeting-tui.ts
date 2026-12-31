@@ -111,7 +111,7 @@ export async function pollMessages(deps: MeetingCliDeps): Promise<PollResult> {
   } catch (e) {
     return {
       exitCode: 3,
-      output: `TCOS unreachable (${e instanceof Error ? e.name : 'Error'})——轮询降级态·自动续（ws 订阅 THC_TUI_COUNCIL_WS_URL 零配=poll 照役·§1597 ③文案更新：0.9.18 拍③在役形）`,
+      output: `TCOS unreachable (${e instanceof Error ? e.name : 'Error'})——轮询降级态·自动续（ws 订阅缺省开 ws://127.0.0.1:8708 主链·THC_TUI_COUNCIL_WS_URL 显式空串=强制 poll·显式 URL 恒覆盖——§1606 件②缺省语义翻转）`,
     };
   }
 }
@@ -137,6 +137,23 @@ export function pollFlowState(prevOk: boolean, prevFailCount: number, pollOk: bo
   if (prevOk) return { announce: 'first-fail', lastPollOk: false, failCount };      // ok→fail：首拍打印一次
   if (failCount % POLL_FAIL_REPORT_EVERY === 0) return { announce: 'throttled', lastPollOk: false, failCount };   // fail→fail：轻量计数节流
   return { announce: 'none', lastPollOk: false, failCount };                        // 连败静默拍
+}
+
+/** §1606 件②：TUI ws 缺省语义翻转（env 显式恒覆盖三律照守）——零配(undefined)=缺省
+ *  ws://127.0.0.1:8708 主链（握手失败/断线→poll 兜底指数退避照守——降级路径完备零功能损失）·
+ *  显式空串=强制 poll（关 ws 面·单调）·显式 URL=恒覆盖。呈现层行为零数据语义变化。 */
+export function resolveTuiWsUrl(raw: string | undefined): string {
+  return raw === undefined ? 'ws://127.0.0.1:8708' : raw;
+}
+
+/** §1606 件①：连接模式标注（状态行三态可视——CEO 自判态直解）。ws 在役=〔ws〕·
+ *  断线重试中=〔ws 断线重试 N·poll 兜底〕（poll 循环并行照役）·poll=〔poll Ns〕（间隔值）。 */
+export type TuiWsState = 'off' | 'connected' | 'reconnecting';
+
+export function connectionLabel(state: TuiWsState, pollMs: number, retryCount = 0): string {
+  if (state === 'connected') return '〔ws〕';
+  if (state === 'reconnecting') return `〔ws 断线重试 ${retryCount}·poll 兜底〕`;
+  return `〔poll ${Math.round(pollMs / 1000)}s〕`;
 }
 
 /** 轮询间隔解析（env THC_MEETING_POLL_MS·缺省 5000·显式恒覆盖·非法落缺省·下限 1s 防打爆）。 */
@@ -186,6 +203,9 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   let firstDraw = true;
   let lastPollOk = true;   // §1597 ①：断网恢复 UX 态（pollFlowState 纯函数消费面）
   let pollFailCount = 0;
+  // §1606 件①：连接模式态（首绘状态行消费·ws 段写入——初值 off=首绘 poll 兜底标注·握手成转 connected）
+  let tuiWsState: TuiWsState = 'off';
+  let tuiWsRetryCount = 0;
   const draw = async (): Promise<void> => {
     const [r, rm] = await Promise.all([
       pollMessages(deps),
@@ -219,7 +239,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
         // 首绘=历史恢复面零 [新]（§1512 seen 全局单集）·§1550 视角 opts（caller+readCursors 定向收敛）
         const viewOpts = { caller: deps.fromSeat ?? 'ceo', readCursors: rm.rows ? new Map(rm.rows.map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined };
-        out(`${C_GRAY}〔消息流〕poll ${pollMs}ms·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, undefined, undefined, viewOpts)}\n${memberView}`);
+        out(`${C_GRAY}〔消息流〕${connectionLabel(tuiWsState, pollMs, tuiWsRetryCount)}·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, undefined, undefined, viewOpts)}\n${memberView}`);
       } else {
         const increment = renderNewRows(viewRows, seen, undefined, { caller: deps.fromSeat ?? 'ceo', readCursors: new Set(rm.rows ?? []).size ? new Map((rm.rows ?? []).map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined });
         if (increment) { out(increment); rl.prompt(); }   // 0.9.13 件三：追加点 ❯ 重绘（输入面不断流·CEO 复测锚）
@@ -268,14 +288,17 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
 
   await draw();
   rl.prompt();
-  // §1558 拍③：TUI ws 订阅通道（THC_TUI_COUNCIL_WS_URL env·零配=poll 照役零破零硬编码同族——
+  // §1558 拍③：TUI ws 订阅通道（§1606 件②缺省语义翻转：零配=缺省 ws://127.0.0.1:8708 主链·
+  // 显式空串=强制 poll·显式 URL=恒覆盖——握手失败/断线→poll 兜底指数退避照守零破零硬编码同族——
   // ws 推 council_message 事件→增量管道直喂（seen 同集去重·renderNewRows 形照守·append-only 语义保持）
-  const tuiWsUrl = process.env.THC_TUI_COUNCIL_WS_URL ?? '';
+  const tuiWsUrl = resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL);
   const chunkLive = new Map<string, string>();   // 0.9.19：chunk 活行态（ref_msg_id→buffer·done 清——单活行最新流照 CC 形态）
   if (tuiWsUrl) {
     const u = new URL(tuiWsUrl);
     let wsRetry = 0;
     let wsOn = false;
+    tuiWsState = 'reconnecting';   // §1606 件①：连接中归重试族（首绘后态转换行补示真态）
+    const wsStateLine = (s: string): void => { out(`${C_GRAY}${s}${C_RESET}`); rl.prompt(); };
     const tuiWsConnect = (): void => {
       const key = Buffer.from(String(Date.now())).toString('base64');
       const sock = net.connect(Number(u.port || 80), u.hostname, () => {
@@ -290,8 +313,9 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
           const head = buf.subarray(0, headEnd).toString('latin1');
           if (!head.includes(' 101 ')) { sock.destroy(); return; }
           wsOn = true; wsRetry = 0;
+          tuiWsState = 'connected'; tuiWsRetryCount = 0;   // §1606 件①：态转 ws 在役（状态行标注随转换行直解）
           buf = buf.subarray(headEnd + 4);
-          out(`${C_GRAY}〔ws〕订阅通道开（直连级即时感·poll 兜底并存）${C_RESET}`);
+          wsStateLine(`〔连接〕ws 在役（直连级即时感·poll 兜底并存照役）`);
         }
         for (;;) {
           if (buf.length < 2) break;
@@ -334,6 +358,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       sock.on('error', () => { /* error 面=close 接管 */ });
       sock.on('close', () => {
         wsOn = false;
+        tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;   // §1606 件①：态转断线重试（poll 兜底照役并行）
+        wsStateLine(`〔连接〕ws 断线——重试 ${wsRetry + 1}（poll 兜底照役·指数退避）`);
         const wait = Math.min(2000 * 2 ** wsRetry, 60_000);
         wsRetry++;
         setTimeout(tuiWsConnect, wait);

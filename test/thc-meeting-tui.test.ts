@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 import { seatColor, C_WHITE, isTestKind, renderNewRows, renderMarkdownAnsi } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
@@ -466,12 +466,13 @@ test('TT-N3 两档亮度审计（§1550 总纲）：全件亮度清单零三档�
 
 // ── §1558 拍③随铸（TUI ws 订阅+流式 chunk 渲染器形）──
 
-test('TT-W1 TUI ws 订阅通道零配零破（THC_TUI_COUNCIL_WS_URL 零配=poll 照守零硬编码同族）', async () => {
+test('TT-W1 TUI ws 订阅通道判据（§1606 件②随翻：零配=缺省 ws 主链·resolveTuiWsUrl 正形·显式空串=poll 照守）', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
-  assert.ok(src.includes("process.env.THC_TUI_COUNCIL_WS_URL ?? ''"), 'ws 通道 env 判据在（零配=poll 照守零硬编码同族）');
+  assert.ok(src.includes('resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL)'), 'ws 通道 env 判据在（翻转正形·零硬编码同族）');
+  assert.ok(!src.includes("THC_TUI_COUNCIL_WS_URL ?? ''"), '旧零配回退词面全摘（翻转后判据=resolveTuiWsUrl 纯函数·TT-Xa 四断言承）');
   assert.ok(src.includes('renderNewRows([ev.message], seen)'), 'ws 推→增量管道直喂（seen 同集·renderNewRows append-only 照守）');
-  assert.ok(src.includes('〔ws〕订阅通道开'), '通道开系统行在（暗色系统行照守）');
+  assert.ok(src.includes('〔连接〕ws 在役'), '通道开系统行在（§1606 件①态转换行·暗色系统行照守）');
 });
 
 test('TT-W2 chunk 逐显渲染器形（§1558 拍③·行内增长+append-only 语义保持）', async () => {
@@ -517,15 +518,38 @@ test('TT-W2a pollFlowState 四态转换：ok→ok 零提示/ok→fail 首拍/fai
   assert.equal(rec.lastPollOk, true, '态复位 ok');
 });
 
-test('TT-W2b ③文案更新：unreachable 降级态=0.9.18 拍③在役形（ws 订阅 env 零配词面·旧「ws 二期候窗」摘除）', async () => {
+test('TT-W2b 文案在役形（§1606 件②随翻）：unreachable 降级态=缺省 ws 主链词面（旧「ws 二期候窗」摘守·「零配=poll」旧断言随翻转退役）', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url), 'utf8');
-  assert.ok(!src.includes('ws 二期候窗'), '旧文案词面全摘（§1597 ③）');
-  assert.ok(src.includes('THC_TUI_COUNCIL_WS_URL 零配=poll 照役'), '在役形词面在（L236 实锚同步照令）');
-  // 活值断言：fetchFn throw→pollMessages unreachable 输出面
+  assert.ok(!src.includes('ws 二期候窗'), '旧文案词面全摘（§1597 ③照守）');
+  assert.ok(!src.includes('THC_TUI_COUNCIL_WS_URL ?? '), '旧零配回退词面全摘（§1606 件②翻转·resolveTuiWsUrl 正形替）');
+  assert.ok(src.includes('resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL)'), '翻转消费面在（缺省/空串/恒覆盖三断形基座）');
+  // 活值断言：fetchFn throw→pollMessages unreachable 输出面（新语义词面）
   const dead = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
   const r = await pollMessages({ fetchFn: dead, token: 't' });
   assert.equal(r.exitCode, 3, '降级态 exit 3 照守');
-  assert.ok(r.output.includes('THC_TUI_COUNCIL_WS_URL'), '降级文案含 ws 订阅在役指引（自动续语义如实呈）');
+  assert.ok(r.output.includes('缺省开 ws://127.0.0.1:8708 主链'), '降级文案=翻转后缺省主链指引');
   assert.ok(r.output.includes('自动续'), '自动续词面（poll 循环已在零改如实注）');
+});
+
+// ── TT-X §1606 两件族（①状态行三态+②缺省语义翻转四断言）──
+
+test('TT-Xa ②缺省语义翻转四断言：零配→ws 缺省主链/显式空串=强制 poll/显式 URL 恒覆盖/undefined 判据单调', () => {
+  // 零配（undefined）→缺省 ws://127.0.0.1:8708 主链
+  assert.equal(resolveTuiWsUrl(undefined), 'ws://127.0.0.1:8708', '零配=缺省 ws 主链（件②翻转正形）');
+  // 显式空串=强制 poll（关 ws 面·单调——空串=if(tuiWsUrl) 零入=ws 通道零开）
+  assert.equal(resolveTuiWsUrl(''), '', '显式空串=强制 poll（关 ws 面单调）');
+  // 显式 URL=恒覆盖（三律·显式恒覆盖）
+  assert.equal(resolveTuiWsUrl('ws://10.0.0.5:8708'), 'ws://10.0.0.5:8708', '显式 URL 恒覆盖');
+  assert.equal(resolveTuiWsUrl('ws://tcos.example:8708/v1/council/ws'), 'ws://tcos.example:8708/v1/council/ws', '显式带路径 URL 恒覆盖照守');
+});
+
+test('TT-Xb ①状态行三态断言：ws 在役〔ws〕/断线重试〔ws 断线重试 N·poll 兜底〕/poll〔poll Ns〕', () => {
+  assert.equal(connectionLabel('connected', 5000), '〔ws〕', 'ws 在役态');
+  assert.equal(connectionLabel('reconnecting', 5000, 3), '〔ws 断线重试 3·poll 兜底〕', '断线重试态（计数+兜底并行标注）');
+  assert.equal(connectionLabel('off', 5000), '〔poll 5s〕', 'poll 兜底态（间隔值可视·CEO 自判态直解）');
+  assert.equal(connectionLabel('off', 2000), '〔poll 2s〕', '间隔值随 pollMs 实值（零硬编码）');
+  // 三态互斥全覆盖（零第四态漏面）
+  const states: Array<Parameters<typeof connectionLabel>[0]> = ['off', 'connected', 'reconnecting'];
+  assert.ok(states.every((s) => connectionLabel(s, 5000).length > 0), '三态渲染全非空');
 });
