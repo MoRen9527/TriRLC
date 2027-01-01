@@ -56,6 +56,20 @@ export async function runThcCli(argv: string[]): Promise<{ exitCode: number; out
     const { runBoardAction } = await import('./thc-board.js');
     return runBoardAction(r.parsed.action, {});
   }
+  // 工③：thc seat 高危操控分派（registry 动作白名单·两级 ACL·审计全留痕——实现体 thc-seat.ts 模块）
+  if (r.parsed.mode === 'seat') {
+    const { executeSeatAction, SEAT_ACTION_REGISTRY } = await import('./thc-seat.js');
+    const cmd = r.parsed;
+    if (cmd.list) {
+      const rows = SEAT_ACTION_REGISTRY.map((d) => `  ${d.action.padEnd(8)} minRole=${d.minRole.padEnd(3)}  ${d.label}`);
+      return { exitCode: 0, output: `已注册动作集（${rows.length} 件·新动作 registerSeatAction 注册即扩）：\n${rows.join('\n')}` };
+    }
+    const env = process.env;
+    const role = cmd.role || env.THC_SEAT_ROLE || '';
+    const token = cmd.token ?? env.THC_SEAT_TOKEN ?? '';
+    if (!cmd.action || !cmd.seat) return { exitCode: 1, output: `thc seat: action/seat 缺\n\n${(await import('./thc-seat.js')).SEAT_USAGE}` };
+    return executeSeatAction(cmd.action, cmd.seat, role, token, {});
+  }
   // ①域化 --daemon 子命令分派（§1413 施工形①·MVP 三读·实现体 thc-daemon.ts 模块·domain-machines.tsv 单源消费）
   if (r.parsed.mode === 'daemon') {
     const { runDaemonAction } = await import('./thc-daemon.js');

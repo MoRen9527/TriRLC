@@ -14,6 +14,7 @@ export type ThcDomain = Exclude<(typeof THC_DOMAINS)[number], 'tos'>;
 import { parseMeetingArgs, MEETING_USAGE, MEETING_JOIN_FLAGS, MEETING_JOIN_ALIAS_RETIRED, MEETING_JOIN_TEACHING_HINT } from './thc-meeting.js';
 import { parseBoardArgs, BOARD_USAGE } from './thc-board.js';
 import { parseDaemonArgs, DAEMON_USAGE } from './thc-daemon.js';
+import { SEAT_USAGE } from './thc-seat.js';
 
 // §1405 补令①：--meeting 顶层化=第五模式旗族（与 domain/named/version/help 并列·域词元零需·隐含 tcos）
 // §1416 过配裁：别名全摘后 MEETING_JOIN_FLAGS 唯 --supreme——retired 别名词=教学拒（无效词报错非开门）
@@ -60,7 +61,22 @@ export interface ThcInstallCommand {
   list?: boolean;
 }
 
-export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand | import('./thc-meeting.js').MeetingCommand | import('./thc-daemon.js').DaemonCommand | import('./thc-board.js').BoardCommand;
+/** 工③：thc seat 高危操控子命令（registry 动作白名单制·两级 ACL·审计全留痕）。 */
+export interface ThcSeatCommand {
+  mode: 'seat';
+  /** 动作词（registry 键·白名单外=parse 层拒）。 */
+  action: string;
+  /** 目标席位窗（=窗标题匹配词·THC_SEAT_WINDOWS 映射可覆）。 */
+  seat: string;
+  /** 自报角色（缺省读 env THC_SEAT_ROLE——token 反查交叉核对防冒充）。 */
+  role: string;
+  /** 显式 token（应急形·缺省读 env THC_SEAT_TOKEN——usage 指引照守）。 */
+  token?: string;
+  /** --list 列 registry 动作集。 */
+  list?: boolean;
+}
+
+export type ThcCommand = ThcDomainCommand | ThcNamedCommand | ThcInstallCommand | ThcSeatCommand | import('./thc-meeting.js').MeetingCommand | import('./thc-daemon.js').DaemonCommand | import('./thc-board.js').BoardCommand;
 
 export interface ThcVersionInfo {
   mode: 'version';
@@ -195,6 +211,31 @@ export function parseThcArgs(argv: string[], version = '0.0.0-dev'): ThcParseRes
         orchestrationDefault: first === 'tcos' || first === 'tos',
       },
     };
+  }
+
+  // 工③：thc seat 高危操控子命令（registry 动作白名单·两级 ACL——先于 named 判定照 install 先例形）
+  if (first === 'seat') {
+    if (argv.length === 1) return fail(`seat: 零参数——动作集见 usage\n\n${SEAT_USAGE}`);
+    if (argv[1] === '--list') return { ok: true, parsed: { mode: 'seat', action: '', seat: '', role: '', list: true } };
+    const action = argv[1]!;
+    const seat = argv[2];
+    if (!seat || seat.startsWith('-')) return fail(`seat: 动作后需 seat 名（got: thc seat ${action}${seat ? ' ' + seat : ''}）\n\n${SEAT_USAGE}`);
+    let role = '';
+    let token: string | undefined;
+    for (let j = 3; j < argv.length; j++) {
+      const a = argv[j]!;
+      if (a === '--role') {
+        const v = argv[++j];
+        if (!v) return fail(`seat: --role 需值（ceo|cos）\n\n${SEAT_USAGE}`);
+        role = v;
+      } else if (a === '--token') {
+        const v = argv[++j];
+        if (!v) return fail(`seat: --token 需值（常规走 env THC_SEAT_TOKEN·--token 仅应急）\n\n${SEAT_USAGE}`);
+        token = v;
+      } else return fail(`seat: 未知参数 ${a}\n\n${SEAT_USAGE}`);
+    }
+    const cmd: ThcSeatCommand = { mode: 'seat', action, seat, role: role || '', ...(token !== undefined ? { token } : {}) };
+    return { ok: true, parsed: cmd };
   }
 
   // §1162 勘正形：thc install 子命令（THC 标准安装器·先于 named 判定）
