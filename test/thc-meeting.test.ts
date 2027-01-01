@@ -550,7 +550,7 @@ test('MD1 renderChunkFinal 定稿行渲染：加粗→ANSI bold·表格→列对
   assert.ok(!out.includes('**'), 'raw ** 零残余');
   assert.ok(!out.includes('|---|'), '表格分隔行零出');
   assert.ok(!/\|.+\|/.test(out), '表格管道行零残余（列对齐形）');
-  assert.ok(out.startsWith(seatColor('c-duty-cos') + 'c-duty-cos\x1b[0m> ') || out.includes('c-duty-cos> '), '身份前缀照守');
+  assert.ok(/\x1b\[32m●\x1b\[39m /.test(out) && out.includes('c-duty-cos'), '身份前缀照守（工⑤ ● solid green 前缀形）');
 });
 
 test('MD2 renderChunkLive 活行 raw 照守：buffer 原样·** 保留·dim 包裹', () => {
@@ -625,4 +625,47 @@ test('MD7 双向零双行场景串测：done 先落→正式信滤出；正式�
   assert.equal(kept.length, 1, '史行照渲染（零丢行）');
   assert.equal(sf2.get('CV-2'), 'CV-m2');
   assert.ok(sf2.has('CV-2'), 'done 到达查 seenFinalByRef→零落定稿行（tui done 分支判定）');
+});
+
+// ── 工⑤（0.9.34）渲染卡片形案族（CTO 方向裁·r-ink-tui 对表移植）──
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+
+test('MD8 代码块卡形：● code 符号行（dim cyan）+内容缩进保形照守', async () => {
+  const { renderMarkdownAnsi } = await import('../src/cli/thc-meeting.js');
+  const out = renderMarkdownAnsi('```bash\nls -la\n```');
+  const lines = out.split('\n');
+  assert.equal(lines.length, 2, '符号行+内容行（围栏行零出）');
+  assert.ok(lines[0]!.includes('● code'), '代码块符号');
+  assert.ok(lines[0]!.includes('\x1b[36m'), 'cyan 色分');
+  assert.equal(lines[1], '  ls -la', '内容缩进保形');
+});
+
+test('MD9 表格卡形：● table 符号行（dim yellow）+列对齐缩进照守', async () => {
+  const { renderMarkdownAnsi } = await import('../src/cli/thc-meeting.js');
+  const out = renderMarkdownAnsi('| A | B |\n|---|---|\n| 1 | 2 |');
+  const lines = out.split('\n');
+  assert.equal(lines.length, 3, '符号行+表头+数据');
+  assert.ok(lines[0]!.includes('● table') && lines[0]!.includes('\x1b[33m'), '表格符号 yellow');
+  assert.ok(lines[1]!.startsWith('  '), '内容两空格缩进');
+});
+
+test('MD10 renderChunkFinal 卡形：● green 前缀+多行卡续行两空格缩进', () => {
+  const out = renderChunkFinal({ msgId: 'CV-x', buffer: '首行**加粗**\n| A | B |\n|---|---|\n| 1 | 2 |', from: 'c-duty-cos' });
+  assert.ok(/\x1b\[32m●\x1b\[39m /.test(out), '● solid green 前缀（done 态）');
+  const lines = out.split('\n');
+  assert.ok(lines[0]!.includes('首行\x1b[1m加粗\x1b[22m'), '首行 bold 照守');
+  assert.ok(lines.slice(1).every((l) => l === '' || l.startsWith('  ')), '续行两空格缩进（卡形）');
+  assert.ok(lines.some((l) => l.includes('● table')), '块符号在卡内');
+});
+
+test('MD11 史行卡缩进（renderMessages 多行 body 续行两空格）+activity ∴ 词面（tui 源级）', async () => {
+  const { renderMessages } = await import('../src/cli/thc-meeting.js');
+  const rows = [{ id: 'md11', state: 'pending', kind: 'chat', from_seat: 'c-duty-cos', to_seat: 'room', subject: '首行', body: '第二行', created_at: new Date().toISOString() }];
+  const all = renderMessages(rows);
+  assert.match(all, /\n  第二行/, '史行卡续行缩进（工⑤）');
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  assert.ok(src.includes('∴ ${label}'), 'activity ∴ 词面（ThinkingLine 对表）');
 });

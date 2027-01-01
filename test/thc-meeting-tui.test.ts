@@ -44,7 +44,7 @@ test('TT-A1b chat kind 词面摘除+body 续行 dim+信间空行节奏（§1504 
   const all = renderMessages(rows);
   assert.ok(!all.includes('chat '), 'kind=chat 词面零出（聊天流主体冗余摘除）');
   assert.ok(all.includes(`${seatColor('ceo')}ceo\x1b[0m> 房聊发言`), 'chat 信发言行照显（身份> 形）');
-  assert.match(all, /\n正文续行内容/, 'body 并入正文渲染（markdown 面·§1544 件①）');
+  assert.match(all, /\n  正文续行内容/, 'body 并入正文渲染（markdown 面·§1544 件①·工⑤卡续行两空格缩进）');
   assert.match(all, /\n  \x1b\[2m#m-3·pending·/, 'dim 尾注照守');
   // 信间空行节奏（两活跃信间 \n\n·CC 排版）
   const two = renderMessages([
@@ -394,14 +394,16 @@ test('TT-M1 markdown 三形（§1544 件①）：加粗 bold/代码块等宽保�
   const code = renderMarkdownAnsi('```ts\nconst x = 1;  **非加粗**\n```');
   assert.ok(code.includes('const x = 1;  **非加粗**'), '代码块内原样保形（零 markdown 渲染·等宽）');
   assert.ok(!code.includes('\x1b[1m'), '代码块内零加粗渲染（保形照守）');
-  // 表格：|a|b| 列宽对齐（分隔行零出）
+  // 表格：|a|b| 列宽对齐（分隔行零出）·工⑤卡形=● table 符号行+内容缩进
   const tbl = renderMarkdownAnsi('| 名称 | 数量 |\n|---|---|\n| 甲 | 1 |\n| 长名称乙 | 22 |');
   const tblLines = tbl.split('\n');
-  assert.equal(tblLines.length, 3, '表格三行（表头+两数据·分隔行零出·表头照收）');
-  assert.ok(tblLines[0]!.includes('名称'), '表头行在');
-  assert.ok(tblLines[1]!.indexOf('甲') < tblLines[1]!.indexOf('1'), '列对齐（padEnd 等宽）');
+  assert.equal(tblLines.length, 4, '表格三行+块符号行（工⑤卡形·分隔行零出·表头照收）');
+  assert.ok(tblLines[0]!.includes('● table'), '表格块符号（dim yellow·工⑤）');
+  assert.ok(tblLines[1]!.includes('名称'), '表头行在');
+  assert.ok(tblLines[2]!.indexOf('甲') < tblLines[2]!.indexOf('1'), '列对齐（padEnd 等宽）');
   // 降级裸文兜底（宁裸文不错排——try/catch 全包裹面·异常输入零炸零错排）
   assert.equal(renderMarkdownAnsi('普通裸文'), '普通裸文', '裸文直通');
+  assert.ok(!renderMarkdownAnsi('纯正文一段').includes('●'), '正文段零符号（工⑤取舍=结构块段读·卡文字主体）');
 });
 
 test('TT-M2 dim 层级断言（§1544 件②合成面）：正文正常前景+元信息 C_DIM 集+系统行纯文本照守', () => {
@@ -483,12 +485,12 @@ test('TT-W2 chunk 逐显渲染器形（§1558 拍③·行内增长+append-only �
   st = chunkStreamAppend(st, '·这就');
   st = chunkStreamAppend(st, '办');
   assert.equal(st.buffer, '收到·这就办', 'chunk 缓冲拼接（行内增长）');
-  // 活行指示形（dim·零入史零落 seen——流式活动指示照守）
+  // 活行指示形（dim·零入史零落 seen——流式活动指示照守）·工⑤：● dim 流式中态（照 ToolCallLine pending）
   const live = renderChunkLive(st);
-  assert.match(live, /\x1b\[2m· daemon> 收到·这就办/, '活行指示形 dim');
-  // 定稿=身份> 形 append-only 落史（活行零污染照守）
+  assert.match(live, /\x1b\[2m● daemon> 收到·这就办/, '活行指示形 dim（工⑤ ● 形）');
+  // 定稿=● green+身份> 形 append-only 落史（活行零污染照守）·工⑤：● solid green 前缀+卡缩进
   const final = renderChunkFinal(st);
-  assert.match(final, /\x1b\[\d\dm?c-duty-cos\x1b\[0m> 收到·这就办/, '定稿=身份> 形（append-only 落史·活行零污染）');
+  assert.match(final, /\x1b\[32m●\x1b\[39m \x1b\[\d\dm?c-duty-cos\x1b\[0m> 收到·这就办/, '定稿=● green+身份> 形（append-only 落史·活行零污染·工⑤态色分）');
   // append-only 语义保持断言：定稿后 buffer 面不重排（chunk 序=拼接序零重绘旧行）
   assert.equal(final.includes('收到·这就办'), true, 'chunk 序保持（拼接序零重排）');
 });

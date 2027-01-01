@@ -249,7 +249,10 @@ export function isTestKind(kind: unknown): boolean {
  *  对表——React/ink 组件形不适 readline 直出环境·ANSI 直出形=工程实现注·毕报候 CTO 勘差）。
  *  三形：代码块（``` 等宽保形零渲染原样行）+加粗（**text**→ANSI bold）+表格（|a|b| 等宽列对齐）。
  *  边界照卷：解析失败兜底=降级裸文（宁裸文不错排·try/catch 全包裹）·范围=发言正文（系统消息
- *  纯文本零渲染照 §1408）。 */
+ *  纯文本零渲染照 §1408）。
+ *  工⑤（0.9.34·CTO 方向裁）：卡片形升级——结构块前 ● 符号微标（code=dim cyan/table=dim yellow·
+ *  照 r-ink-tui ToolCallLine ● 族形态）+符号后内容两空格缩进=卡实现；正文段零符号（卡文字主体·
+ *  ● 刷屏防——「每段前符号」取舍=结构块段读·CEO 观感锚实窗手测随调）。 */
 export function renderMarkdownAnsi(content: string): string {
   try {
     const lines = content.split('\n');
@@ -258,6 +261,7 @@ export function renderMarkdownAnsi(content: string): string {
     const tableBuf: string[][] = [];
     const flushTable = (): void => {
       if (!tableBuf.length) return;
+      out.push('  \x1b[2m\x1b[33m● table\x1b[39m\x1b[22m');   // 工⑤：表格块符号（dim yellow·两空格缩进对齐卡列）
       const cols = Math.max(...tableBuf.map((r) => r.length));
       const widths: number[] = [];
       for (let c = 0; c < cols; c++) widths.push(Math.max(...tableBuf.map((r) => String(r[c] ?? '').length)));
@@ -268,7 +272,12 @@ export function renderMarkdownAnsi(content: string): string {
     };
     for (const raw of lines) {
       const line = raw;
-      if (line.trim().startsWith('```')) { flushTable(); inCode = !inCode; continue; }   // 围栏行零出（等宽保形=内容原样）
+      if (line.trim().startsWith('```')) {
+        flushTable();
+        if (!inCode) out.push('  \x1b[2m\x1b[36m● code\x1b[39m\x1b[22m');   // 工⑤：代码块符号（dim cyan·围栏开侧出一次）
+        inCode = !inCode;
+        continue;   // 围栏行零出（等宽保形=内容原样）
+      }
       if (inCode) { out.push('  ' + line); continue; }   // 代码块=原样行缩进保形（终端缺省等宽）
       // 表格行（|a|b| 形·分隔行 |---|---| 零出）
       if (/^\s*\|.+\|\s*$/.test(line) && !/^\s*\|[\s:|-]+\|\s*$/.test(line)) {
@@ -321,15 +330,17 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
     const bodyRaw = r.body ? String(r.body) : '';
     if (subjectRaw.startsWith('re:')) {
       const quoteFace = `${C_DIM}${subjectRaw}${C_RESET}${fresh}`;
-      const bodyFace = bodyRaw ? renderMarkdownAnsi(bodyRaw) : '';
+      const bodyCard = bodyRaw ? renderMarkdownAnsi(bodyRaw) : '';
+      const bodyLines = bodyCard.split('\n');
+      const bodyFace = bodyLines.length > 1 ? bodyLines[0] + '\n  ' + bodyLines.slice(1).join('\n  ') : bodyLines[0] ?? '';   // 工⑤：卡续行两空格缩进
       const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
       return `${quoteFace}\n${seatColor(from)}${from}${C_RESET}> ${bodyFace}${meta}`;
     }
-    // §1544 三件形（身份> 正文·dim 尾注——0.9.15 照卷零回退）
+    // §1544 三件形（身份> 正文·dim 尾注——0.9.15 照卷零回退）·工⑤：卡续行两空格缩进
     const bodyMd = renderMarkdownAnsi(subjectRaw + (bodyRaw ? '\n' + bodyRaw : ''));
     const mdLines = bodyMd.split('\n');
     const head = `${seatColor(from)}${from}${C_RESET}> ${mdLines[0] ?? ''}${fresh}`;
-    const rest = mdLines.length > 1 ? '\n' + mdLines.slice(1).join('\n') : '';
+    const rest = mdLines.length > 1 ? '\n  ' + mdLines.slice(1).join('\n  ') : '';
     const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
     return `${head}${rest}${meta}`;
   };
@@ -654,16 +665,21 @@ export function chunkStreamAppend(state: ChunkStreamState, delta: string): Chunk
   return { msgId: state.msgId, from: state.from, buffer: state.buffer + delta };
 }
 
-/** 活行指示形（\r 重绘消费面·零入史零落 seen/journal——流式活动指示照守）。 */
+/** 活行指示形（\r 重绘消费面·零入史零落 seen/journal——流式活动指示照守。
+ *  工⑤：`·`→`●`（dim·流式中态——照 r-ink-tui ToolCallLine pending 形）。 */
 export function renderChunkLive(state: ChunkStreamState): string {
-  return `${C_DIM}· daemon> ${state.buffer}${C_RESET}`;
+  return `${C_DIM}● daemon> ${state.buffer}${C_RESET}`;
 }
 
 /** 定稿形（chunk 终=stopReason 达→身份> 形 append-only 落史——活行零污染照守。
  *  §1660 0.9.31：buffer 过 renderMarkdownAnsi（定稿行渲染——daemon 长回复表格/加粗/代码块
- *  生效面照 BOD 派工锚·普通消息链 renderMessages 面同源零损）。 */
+ *  生效面照 BOD 派工锚·普通消息链 renderMessages 面同源零损）。
+ *  工⑤：● solid green 前缀（done 态照 ToolCallLine）+卡内容续行两空格缩进。 */
 export function renderChunkFinal(state: ChunkStreamState): string {
-  return `${seatColor(state.from)}${state.from}${C_RESET}> ${renderMarkdownAnsi(state.buffer)}`;
+  const card = renderMarkdownAnsi(state.buffer);
+  const cardLines = card.split('\n');
+  const indented = cardLines.length > 1 ? '\n  ' + cardLines.slice(1).join('\n  ') : '';
+  return `\x1b[32m●\x1b[39m ${seatColor(state.from)}${state.from}${C_RESET}> ${cardLines[0] ?? ''}${indented}`;
 }
 
 // ── 0.9.31 工①：chunk 定稿行↔正式信双向去重对（refs 结构化对应·零启发式白盒形）──
