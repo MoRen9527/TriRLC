@@ -471,7 +471,7 @@ test('TT-W1 TUI ws 订阅通道判据（§1606 件②随翻：零配=缺省 ws �
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
   assert.ok(src.includes('resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL)'), 'ws 通道 env 判据在（翻转正形·零硬编码同族）');
   assert.ok(!src.includes("THC_TUI_COUNCIL_WS_URL ?? ''"), '旧零配回退词面全摘（翻转后判据=resolveTuiWsUrl 纯函数·TT-Xa 四断言承）');
-  assert.ok(src.includes('renderNewRows([ev.message], seen)'), 'ws 推→增量管道直喂（seen 同集·renderNewRows append-only 照守）');
+  assert.ok(src.includes('renderNewRows(partitionFinalRows([ev.message], seen, finalByRef, seenFinalByRef), seen)'), 'ws 推→定稿对滤→增量管道直喂（0.9.31 工①：partitionFinalRows 统一滤形·seen 同集·renderNewRows append-only 语义照守）');
   assert.ok(src.includes('〔连接〕ws 已恢复'), '通道开系统行在（§1617 件一恢复词面族·暗色系统行照守）');
 });
 
