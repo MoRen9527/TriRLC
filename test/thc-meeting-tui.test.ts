@@ -536,7 +536,7 @@ test('TT-W2b 文案在役形（§1606 件②随翻）：unreachable 降级态=�
 
 test('TT-Xa ②缺省语义翻转四断言：零配→ws 缺省主链/显式空串=强制 poll/显式 URL 恒覆盖/undefined 判据单调', () => {
   // 零配（undefined）→缺省 ws://127.0.0.1:8708 主链
-  assert.equal(resolveTuiWsUrl(undefined), 'ws://127.0.0.1:8708', '零配=缺省 ws 主链（件②翻转正形）');
+  assert.equal(resolveTuiWsUrl(undefined), 'ws://127.0.0.1:8708/v1/council/ws?caller=tui', '零配=缺省 ws 主链（§1650 线①路径+caller 双面补·server upgrade 判面达）');
   // 显式空串=强制 poll（关 ws 面·单调——空串=if(tuiWsUrl) 零入=ws 通道零开）
   assert.equal(resolveTuiWsUrl(''), '', '显式空串=强制 poll（关 ws 面单调）');
   // 显式 URL=恒覆盖（三律·显式恒覆盖）

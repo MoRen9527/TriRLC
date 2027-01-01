@@ -140,10 +140,14 @@ export function pollFlowState(prevOk: boolean, prevFailCount: number, pollOk: bo
 }
 
 /** §1606 件②：TUI ws 缺省语义翻转（env 显式恒覆盖三律照守）——零配(undefined)=缺省
- *  ws://127.0.0.1:8708 主链（握手失败/断线→poll 兜底指数退避照守——降级路径完备零功能损失）·
- *  显式空串=强制 poll（关 ws 面·单调）·显式 URL=恒覆盖。呈现层行为零数据语义变化。 */
+ *  ws://127.0.0.1:8708/v1/council/ws?caller=tui 主链（§1650 线①根因修形：0.9.22 缺省翻转面
+ *  零路径铸面=GET / 零 pathname→server upgrade startsWith 判零中→destroy→零 accept 行
+ *  →code=1006 零握手循环面坐实——路径+caller query 双面补·caller 可辨识面照 BOD 验收锚·
+ *  X-Caller header 面=原生 WebSocket headers 参零面如实注——query 形正形）·
+ *  握手失败/断线→poll 兜底指数退避照守（降级路径完备零功能损失）·显式空串=强制 poll（关
+ *  ws 面·单调）·显式 URL=恒覆盖。呈现层行为零数据语义变化。 */
 export function resolveTuiWsUrl(raw: string | undefined): string {
-  return raw === undefined ? 'ws://127.0.0.1:8708' : raw;
+  return raw === undefined ? 'ws://127.0.0.1:8708/v1/council/ws?caller=tui' : raw;
 }
 
 /** §1606 件①：连接模式标注（状态行三态可视——CEO 自判态直解）。ws 在役=〔ws〕·
