@@ -656,7 +656,70 @@ export function renderChunkLive(state: ChunkStreamState): string {
   return `${C_DIM}· daemon> ${state.buffer}${C_RESET}`;
 }
 
-/** 定稿形（chunk 终=stopReason 达→身份> 形 append-only 落史——活行零污染照守）。 */
+/** 定稿形（chunk 终=stopReason 达→身份> 形 append-only 落史——活行零污染照守。
+ *  §1660 0.9.31：buffer 过 renderMarkdownAnsi（定稿行渲染——daemon 长回复表格/加粗/代码块
+ *  生效面照 BOD 派工锚·普通消息链 renderMessages 面同源零损）。 */
 export function renderChunkFinal(state: ChunkStreamState): string {
-  return `${seatColor(state.from)}${state.from}${C_RESET}> ${state.buffer}`;
+  return `${seatColor(state.from)}${state.from}${C_RESET}> ${renderMarkdownAnsi(state.buffer)}`;
+}
+
+// ── 0.9.31 工①：chunk 定稿行↔正式信双向去重对（refs 结构化对应·零启发式白盒形）──
+
+/** 正式信引用键解析（refs_json wire 字符串或 refs 对象→reply_to·解析败=空串零去重照守——
+ *  宁史行照渲染零丢行·feedAndCollect 正式信 refs={reply_to, via} 形实锚）。 */
+export function finalRefOf(row: Record<string, unknown>): string {
+  const refsRaw = row.refs_json ?? row.refs;
+  try {
+    const refs = typeof refsRaw === 'string'
+      ? (JSON.parse(refsRaw) as Record<string, unknown>)
+      : (refsRaw as Record<string, unknown> | null);
+    return String(refs?.reply_to ?? '');
+  } catch {
+    return '';
+  }
+}
+
+/** 定稿行已落对判定（finalByRef: Map<ref_msg_id, from_seat>——refs.reply_to+from_seat 双对
+ *  才跳渲染：同 ref 异席零误跳·正式信到达消费面）。 */
+export function skipMessageForFinal(row: Record<string, unknown>, finalByRef: ReadonlyMap<string, string>): boolean {
+  const replyTo = finalRefOf(row);
+  if (!replyTo) return false;
+  return finalByRef.get(replyTo) === String(row.from_seat ?? '');
+}
+
+/** ws/poll 两渲染入口统一滤形（partition 白盒——双向零双行照守）：
+ *  ①定稿行已落（finalByRef 命中）→seen 记账+消键+行滤出（跳渲染）；
+ *  ②透传行（将渲染）带 reply_to→seenFinalByRef 记对（正式信已显·后续 done 零落定稿行——
+ *  poll 拍恰在正式信广播后 done 收口前窄窗的反向双行防）；
+ *  ③id 空/seen 已含行透传（renderNewRows 同判行为等价零双滤照守）。 */
+export function partitionFinalRows(
+  rows: Record<string, unknown>[],
+  seen: Set<string>,
+  finalByRef: Map<string, string>,
+  seenFinalByRef: Map<string, string>,
+): Record<string, unknown>[] {
+  const kept: Record<string, unknown>[] = [];
+  for (const m of rows) {
+    const id = String(m.msg_id ?? m.id ?? '');
+    if (!id || seen.has(id)) { kept.push(m); continue; }
+    const replyTo = finalRefOf(m);
+    if (skipMessageForFinal(m, finalByRef)) {
+      seen.add(id);
+      finalByRef.delete(replyTo);
+      continue;
+    }
+    if (replyTo) seenFinalByRef.set(replyTo, id);
+    kept.push(m);
+  }
+  return kept;
+}
+
+/** 软上限 FIFO 裁头（finalByRef/seenFinalByRef 共用——正式信永不到达/lost done 的键残留防·
+ *  照 SEEN_PERSIST_MAX 族先例形）。 */
+export function capRefMap(map: Map<string, string>, cap: number): void {
+  while (map.size > cap) {
+    const oldest = map.keys().next();
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
 }

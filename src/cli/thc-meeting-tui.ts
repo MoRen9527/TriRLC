@@ -18,7 +18,7 @@
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
 import net from 'node:net';
-import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, renderChunkFinal, partitionFinalRows, capRefMap, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
@@ -260,8 +260,10 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         const viewOpts = { caller: deps.fromSeat ?? 'ceo', readCursors: rm.rows ? new Map(rm.rows.map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined };
         out(`${C_GRAY}〔消息流〕${connectionLabel(tuiWsState, pollMs, tuiWsRetryCount)}·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, undefined, undefined, viewOpts)}\n${memberView}`);
       } else {
-        const increment = renderNewRows(viewRows, seen, undefined, { caller: deps.fromSeat ?? 'ceo', readCursors: new Set(rm.rows ?? []).size ? new Map((rm.rows ?? []).map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined });
+        // 0.9.31 工①：增量拍同过定稿对滤（ws 断链降级 poll 窗零双行照守——finalByRef/seenFinalByRef 两入口共用）
+        const increment = renderNewRows(partitionFinalRows(viewRows, seen, finalByRef, seenFinalByRef), seen, undefined, { caller: deps.fromSeat ?? 'ceo', readCursors: new Set(rm.rows ?? []).size ? new Map((rm.rows ?? []).map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined });
         if (increment) { out(increment); rl.prompt(); }   // 0.9.13 件三：追加点 ❯ 重绘（输入面不断流·CEO 复测锚）
+        capRefMap(seenFinalByRef, FINAL_REF_CAP);
       }
       for (const row of viewRows) { const k = keyOf(row); if (k) seen.add(k); }
       firstDraw = false;
@@ -312,6 +314,10 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   // ws 推 council_message 事件→增量管道直喂（seen 同集去重·renderNewRows 形照守·append-only 语义保持）
   const tuiWsUrl = resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL);
   const chunkLive = new Map<string, string>();   // 0.9.19：chunk 活行态（ref_msg_id→buffer·done 清——单活行最新流照 CC 形态）
+  // 0.9.31 工①：chunk 定稿行↔正式信双向去重对（refs 结构化对应零启发式——partitionFinalRows 消费）
+  const finalByRef = new Map<string, string>();       // done 已落定稿行待正式信（ref_msg_id→from_seat·正式信到达跳渲染）
+  const seenFinalByRef = new Map<string, string>();   // 正式信已显待 done（ref_msg_id→msg_id·done 到达零再落行——poll 窄窗反向双行防）
+  const FINAL_REF_CAP = 200;   // 软上限 FIFO（键残留防·capRefMap 消费）
   const activityLive = new Map<string, string>();   // §1617 件三：席位活动简述态（seat→label·chunk 达清——即焚零落史）
   // §1645 0.9.28：ws 腿=原生 WebSocket（node 22 内置——自动 pong/缓冲/协议面全交内置·
   // 自研裸 socket/帧层退役〔encodePongFrame/parseWsFrames 粘包循环净删〕——TUI 自研 pong
@@ -368,8 +374,17 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                 if (cSeat) activityLive.delete(cSeat);   // §1617 件三：chunk 达=该席活动简述终（打字机流接管活行）
                 if (rid) {
                   if (ev.done === true) {
+                    // 0.9.31 工①：定稿行落行（buffer 过 renderMarkdownAnsi——活行 raw 照守·定稿行渲染照 BOD 派工锚；
+                    // 空应答零落行照守·正式信已显（seenFinalByRef）零再落行=双向零双行照守）
+                    const acc = chunkLive.get(rid) ?? '';
                     chunkLive.delete(rid);
                     process.stdout.write(`\r${C_CLEAREOL}`);
+                    if (acc.trim() && !seenFinalByRef.has(rid)) {
+                      const fSeat = cSeat || 'daemon';
+                      out(renderChunkFinal({ msgId: rid, buffer: acc, from: fSeat }));
+                      finalByRef.set(rid, fSeat);   // 正式信到达 refs 双对跳渲染（零双行）
+                      capRefMap(finalByRef, FINAL_REF_CAP);
+                    }
                     rl.prompt();
                   } else {
                     const acc = (chunkLive.get(rid) ?? '') + String(ev.delta ?? '');
@@ -380,8 +395,10 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
               } else if (ev.type === 'council_message' && ev.message) {
                 const id = String(ev.message.msg_id ?? ev.message.id ?? '');
                 if (id && !seen.has(id)) {
-                  const increment = renderNewRows([ev.message], seen);   // seen 同集去重·append-only 语义保持（旧行零触·新到行流尾追加）
+                  // 0.9.31 工①：定稿对滤（finalByRef 命中跳渲染零双行·透传行 ref 记 seenFinalByRef 防 done 反向双行）——seen 同集去重·append-only 语义保持（旧行零触·新到行流尾追加）
+                  const increment = renderNewRows(partitionFinalRows([ev.message], seen, finalByRef, seenFinalByRef), seen);
                   if (increment) { out(increment); rl.prompt(); }
+                  capRefMap(seenFinalByRef, FINAL_REF_CAP);
                   seen.add(id);
                 }
               }

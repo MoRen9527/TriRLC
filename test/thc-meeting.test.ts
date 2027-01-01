@@ -538,3 +538,91 @@ test('MT-SE1 send 回显 doc 承载+简裁形（0.9.12·双行回显根因修）
   assert.ok(!r.output.includes('pending'), '回显行零状态徽记（简裁形）');
   assert.match(r.output, /已发送→room·chat·\d\d:\d\d·#CV-s1/, '回显单行形（to·kind·HH:MM·#id）');
 });
+
+// ── 0.9.31 工①：markdown 渲染修形案族（chunk 定稿行渲染+双向去重对·BOD 派工锚）──
+
+import { renderChunkLive, renderChunkFinal, finalRefOf, skipMessageForFinal, partitionFinalRows, capRefMap } from '../src/cli/thc-meeting.js';
+
+test('MD1 renderChunkFinal 定稿行渲染：加粗→ANSI bold·表格→列对齐零管道·raw ** 零残余', () => {
+  const buf = '值守读数\n**一、在读** 0 项\n| 项 | 值 |\n|---|---|\n| 后台作业 | 0 |';
+  const out = renderChunkFinal({ msgId: 'CV-x', buffer: buf, from: 'c-duty-cos' });
+  assert.ok(out.includes('\x1b[1m一、在读\x1b[22m'), '加粗过 ANSI bold');
+  assert.ok(!out.includes('**'), 'raw ** 零残余');
+  assert.ok(!out.includes('|---|'), '表格分隔行零出');
+  assert.ok(!/\|.+\|/.test(out), '表格管道行零残余（列对齐形）');
+  assert.ok(out.startsWith(seatColor('c-duty-cos') + 'c-duty-cos\x1b[0m> ') || out.includes('c-duty-cos> '), '身份前缀照守');
+});
+
+test('MD2 renderChunkLive 活行 raw 照守：buffer 原样·** 保留·dim 包裹', () => {
+  const buf = '**加粗** |a|b|';
+  const out = renderChunkLive({ msgId: 'CV-x', buffer: buf, from: 'daemon' });
+  assert.ok(out.includes('**'), '活行零渲染（raw 照守）');
+  assert.ok(out.includes('|a|b|'), '活行表格原样');
+  assert.ok(out.includes('\x1b[2m') || out.includes('daemon> '), 'dim 活行形照守');
+});
+
+test('MD3 finalRefOf 四分支：refs_json 字符串/refs 对象/缺/解析败', () => {
+  assert.equal(finalRefOf({ refs_json: '{"reply_to":"CV-1","via":"council-acp"}' }), 'CV-1');
+  assert.equal(finalRefOf({ refs: { reply_to: 'CV-2' } }), 'CV-2');
+  assert.equal(finalRefOf({}), '');
+  assert.equal(finalRefOf({ refs_json: '{broken' }), '', '解析败=空串零去重');
+  assert.equal(finalRefOf({ refs_json: '{"nokey":1}' }), '');
+});
+
+test('MD4 skipMessageForFinal：refs+from 双对才跳（同 ref 异席零误跳）', () => {
+  const fb = new Map([['CV-1', 'c-duty-cos']]);
+  assert.equal(skipMessageForFinal({ refs_json: '{"reply_to":"CV-1"}', from_seat: 'c-duty-cos' }, fb), true, '双对命中=跳');
+  assert.equal(skipMessageForFinal({ refs_json: '{"reply_to":"CV-1"}', from_seat: 'c-duty-coo' }, fb), false, 'from 异=零跳');
+  assert.equal(skipMessageForFinal({ from_seat: 'c-duty-cos' }, fb), false, '零 ref=零跳');
+  assert.equal(skipMessageForFinal({ refs_json: '{"reply_to":"CV-other"}', from_seat: 'c-duty-cos' }, fb), false, 'ref 不在=零跳');
+});
+
+test('MD5 partitionFinalRows 三分支：skip 滤出+消键/透传记 seenFinalByRef/seen 已含透传', () => {
+  const seen = new Set<string>();
+  const fb = new Map([['CV-1', 'c-duty-cos']]);
+  const sf = new Map<string, string>();
+  // ①正式信到达（done 先落）→滤出+seen 记账+finalByRef 消键
+  const rows1 = [{ msg_id: 'CV-m1', from_seat: 'c-duty-cos', refs_json: '{"reply_to":"CV-1"}' }];
+  const kept1 = partitionFinalRows(rows1, seen, fb, sf);
+  assert.equal(kept1.length, 0, '定稿对行滤出');
+  assert.ok(seen.has('CV-m1'), 'seen 记账');
+  assert.equal(fb.size, 0, 'finalByRef 消键');
+  // ②新行透传（带 ref）→seenFinalByRef 记对
+  const rows2 = [{ msg_id: 'CV-m2', from_seat: 'ceo', refs_json: '{"reply_to":"CV-0"}' }];
+  const kept2 = partitionFinalRows(rows2, seen, fb, sf);
+  assert.equal(kept2.length, 1, '普通行透传');
+  assert.equal(sf.get('CV-0'), 'CV-m2', 'seenFinalByRef 记对（done 反向双行防）');
+  // ③seen 已含/零 id 透传（renderNewRows 同判行为等价）
+  const rows3 = [{ msg_id: 'CV-m2' }, { from_seat: 'x' }];
+  const kept3 = partitionFinalRows(rows3, seen, fb, sf);
+  assert.equal(kept3.length, 2, 'seen 已含+零 id 透传');
+});
+
+test('MD6 capRefMap 软上限 FIFO 裁头', () => {
+  const m = new Map<string, string>([['a', '1'], ['b', '2'], ['c', '3']]);
+  capRefMap(m, 5);
+  assert.equal(m.size, 3, '未超限零动');
+  capRefMap(m, 2);
+  assert.equal(m.size, 2);
+  assert.ok(!m.has('a') && m.has('b') && m.has('c'), 'FIFO 裁最旧');
+  capRefMap(m, 0);
+  assert.equal(m.size, 0, 'cap=0 全裁');
+});
+
+test('MD7 双向零双行场景串测：done 先落→正式信滤出；正式信先显→done 零落行', () => {
+  // 正向：done 先到（TUI 落定稿行+finalByRef.set）→正式信到达→skip
+  const seen = new Set<string>();
+  const fb = new Map<string, string>();
+  const sf = new Map<string, string>();
+  fb.set('CV-1', 'c-duty-cos');   // done 落定稿行（tui done 分支语义）
+  const msg = { msg_id: 'CV-m1', from_seat: 'c-duty-cos', refs_json: '{"reply_to":"CV-1"}' };
+  assert.equal(partitionFinalRows([msg], seen, fb, sf).length, 0, '正式信跳渲染（零双行）');
+  // 反向：正式信先到（poll 窄窗）→史行照渲染+seenFinalByRef 记对→done 到→零再落行
+  const seen2 = new Set<string>();
+  const fb2 = new Map<string, string>();
+  const sf2 = new Map<string, string>();
+  const kept = partitionFinalRows([{ msg_id: 'CV-m2', from_seat: 'c-duty-coo', refs_json: '{"reply_to":"CV-2"}' }], seen2, fb2, sf2);
+  assert.equal(kept.length, 1, '史行照渲染（零丢行）');
+  assert.equal(sf2.get('CV-2'), 'CV-m2');
+  assert.ok(sf2.has('CV-2'), 'done 到达查 seenFinalByRef→零落定稿行（tui done 分支判定）');
+});

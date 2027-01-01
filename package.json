@@ -1,6 +1,6 @@
 {
   "name": "trirlc",
-  "version": "0.9.30",
+  "version": "0.9.31",
   "private": true,
   "description": "TriMetaverse R-plane Local Controller",
   "type": "module",
