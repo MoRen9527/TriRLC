@@ -584,7 +584,7 @@ test('TT-Yb 件三 activityLabel+件一文案统一源级断言（poll 面恢复
 test('TT-Zb 原生 WebSocket 消息分派面（0.9.28 终局形）：onmessage 三型桥接+腿态照守+帧层退役净删（源级）', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
-  assert.ok(src.includes('new WebSocket(tuiWsUrl)'), '原生 WebSocket 建连在（node 22 内置·§1645 终局形）');
+  assert.ok(src.includes('createMeetingWebSocket(tuiWsUrl'), '建连经工厂（0.9.33 工④：ws:// 内建照役零动·wss+THC_TUI_WSS_CA=undici 显式 dispatcher 校验照开——§1645 换腿语义照守非回退自研）');
   assert.ok(src.includes('ws.onmessage = (msgEvent: MessageEvent)'), 'onmessage 分派面在（MessageEvent.data 桥接）');
   assert.ok(src.includes('JSON.parse(String(msgEvent.data))'), 'JSON.parse 桥接面（三型事件源）');
   assert.ok(src.includes("ev.type === 'council_chunk'") && src.includes("ev.type === 'council_activity'") && src.includes("ev.type === 'council_message'"), '三型分派面照守');

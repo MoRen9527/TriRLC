@@ -18,7 +18,7 @@
 // UI 交付渲染验证门=非作者手测）。
 import { createInterface } from 'node:readline';
 import net from 'node:net';
-import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, renderChunkFinal, partitionFinalRows, capRefMap, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, renderChunkFinal, partitionFinalRows, capRefMap, createMeetingWebSocket, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
@@ -332,8 +332,15 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       tuiWsState = 'reconnecting';
       let ws: WebSocket;
       try {
-        ws = new WebSocket(tuiWsUrl);
+        ws = createMeetingWebSocket(tuiWsUrl, { caPath: process.env.THC_TUI_WSS_CA });   // 工④：wss+CA=undici 显式 dispatcher 校验照开·ws:// 照役零动
       } catch (e) {
+        if (e instanceof Error && e.name === 'WssCaLoadError') {
+          // 工④：CA 载入败=fail-closed 停腿零重连（配置错显性化——反复重连零意义）
+          tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;
+          wsStateLine(wsLegStateLine('CA_LOAD_FAILED', 'down'));
+          process.stdout.write(`${C_GRAY}· ${e.message}${C_RESET}\n`);
+          return;
+        }
         lastErrCode = String((e as { code?: string })?.code ?? '');
         tuiWsState = 'reconnecting'; tuiWsRetryCount = wsRetry + 1;
         wsStateLine(wsLegStateLine(lastErrCode, 'down'));

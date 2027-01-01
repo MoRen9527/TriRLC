@@ -9,6 +9,9 @@
 // HTTP client 注入缝（fetchFn·测试面 mock 形）；单命令族=今日必达锚（CEO 手测=验收
 // 主线）；REPL 极简对话形=尽力档候随。
 
+import { readFileSync } from 'node:fs';
+import { Agent, WebSocket as UndiciWebSocket, type Dispatcher } from 'undici';
+
 export interface MeetingSendArgs {
   action: 'send';
   title: string;
@@ -722,4 +725,62 @@ export function capRefMap(map: Map<string, string>, cap: number): void {
     if (oldest.done) break;
     map.delete(oldest.value);
   }
+}
+
+// ── 工④：wss 建连工厂（undici 显式 dispatcher·A 案最后一块·CTO 主案 APPROVE 2027-01-02）──
+
+/** wss CA 载入败显式错（fail-closed·tui connectWs catch 识别=停腿零重连照守）。 */
+export class WssCaLoadError extends Error {
+  constructor(path: string, cause: string) {
+    super(`wss CA 载入失败（${path}）：${cause}——wss 腿 fail-closed 停（修路径后重连）`);
+    this.name = 'WssCaLoadError';
+  }
+}
+
+let wssNoCaWarned = false;   // 零配错信一次性 flag（重连循环防刷屏）
+
+export interface MeetingWsCreateOpts {
+  /** 自签 CA 证书文件路径（env THC_TUI_WSS_CA 消费·wss 面专用）。 */
+  caPath?: string;
+}
+
+export interface MeetingWsCreateDeps {
+  /** CA 读取注入缝（测试 mock·缺省 readFileSync）。 */
+  caReader?: (path: string) => string;
+  /** dispatcher 构造注入缝（测试 mock·断言 ca 透传面）。 */
+  dispatcherFactory?: (caPem: string) => Dispatcher;
+}
+
+/** 会议室 ws/wss 建连工厂（工④·CTO 主案裁形）：
+ *  ws://=内建 WebSocket 照役零动（8708 隧道面·0.9.28 换腿语义照守）；
+ *  wss://+THC_TUI_WSS_CA=undici 显式 dispatcher（`Agent({connect:{ca,rejectUnauthorized:true}})`——
+ *  校验照开·链+hostname 验证·NODE_TLS_REJECT_UNAUTHORIZED 不回退照 §1659 两裁）——根因=
+ *  内建全局 WebSocket 构造零 dispatcher 透传（BOD 探针链实锚·undici 包版 WebSocket 支持 options）；
+ *  wss:// 零 CA 配=内建默认链照真（自签必拒·错信可读化一次性提示）；
+ *  CA 配置存在而载入败=WssCaLoadError throw（fail-closed 显性化·调用侧停腿零重连）。
+ *  undici WebSocket=node 内建同源实现·on* 事件面同族（§1654 病线不触照守）。 */
+export function createMeetingWebSocket(
+  url: string,
+  opts: MeetingWsCreateOpts = {},
+  deps: MeetingWsCreateDeps = {},
+): WebSocket {
+  if (!url.startsWith('wss://')) return new WebSocket(url);   // ws:// 隧道面照役零动
+  if (!opts.caPath || !opts.caPath.trim()) {
+    if (!wssNoCaWarned) {
+      console.error('[tcos] wss 面零 CA 配置（THC_TUI_WSS_CA 未设）——内建默认信任链·自签证书必拒（错信可读化注）');
+      wssNoCaWarned = true;
+    }
+    return new WebSocket(url);
+  }
+  let caPem: string;
+  try {
+    caPem = deps.caReader ? deps.caReader(opts.caPath) : readFileSync(opts.caPath, 'utf-8');
+  } catch (e) {
+    throw new WssCaLoadError(opts.caPath, e instanceof Error ? e.message.slice(0, 120) : String(e));
+  }
+  const dispatcher = deps.dispatcherFactory
+    ? deps.dispatcherFactory(caPem)
+    : new Agent({ connect: { ca: [caPem], rejectUnauthorized: true } });
+  // undici WebSocket 结构兼容全局形（onopen/onmessage/onerror/onclose+close·同源实现）——类型桥如实注
+  return new UndiciWebSocket(url, { dispatcher }) as unknown as WebSocket;
 }
