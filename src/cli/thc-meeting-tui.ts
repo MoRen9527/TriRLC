@@ -19,6 +19,7 @@
 import { createInterface } from 'node:readline';
 import net from 'node:net';
 import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, isSmokeTitle, isTestKind, renderChunkLive, renderChunkFinal, partitionFinalRows, capRefMap, createMeetingWebSocket, C_DIM, C_GRAY, C_CLEAREOL, C_RESET, DEFAULT_ALIAS_MAP, DEFAULT_KNOWN_SEATS, type MeetingCliDeps, type MeetingCliResult, type MessageRow } from './thc-meeting.js';
+import { createSeatTurnTracker, resolveTurnWatchdogConfig } from './thc-turn-state.js';
 
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
@@ -243,6 +244,11 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     promptVisible = false;
     if (reprompt) showPrompt();
   };
+  // 0.9.43 §1771 件②（回合终态指示 A 一期·CTO 硬约束②③）：独立状态机模块，看门狗经 emitLine 保 ❯ 缓冲，close 必 dispose
+  const turnTracker = createSeatTurnTracker({
+    ...resolveTurnWatchdogConfig(),
+    onWatchdog: (line) => { emitLine(line, true); },
+  });
   // 0.9.40 DEM-039 自回显裁 b 形：缓存最新已读游标供 poll 与 ws 两入口共享 selfViewOpts（caller+readCursors）
   let latestReadCursors: Map<string, string> | undefined;
   const selfViewOpts = () => ({ caller: deps.fromSeat ?? 'ceo', readCursors: latestReadCursors });
@@ -345,6 +351,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   rl.on('close', () => {
     promptVisible = false;
     clearInterval(timer);
+    turnTracker.dispose();   // CTO 硬约束②：退出必清全部看门狗定时器防泄漏
     out('── 会议退出（journal 留痕·离线补投=重连读史即补投·§1408 ws 两态二期）──');
   });
 
@@ -419,6 +426,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                     const phaseMark = phase === 'tool_use' ? '●' : '∴';
                     // 0.9.40：emitLine 先清当前行残留 ❯ 再打印 activity 行并重绘干净 ❯（根治 `❯ ● ...` 前缀 bug）
                     emitLine(`${C_GRAY}${phaseMark} ${label}${C_RESET}`, true);
+                    // 0.9.43 §1771 件②：登记席位活动并重置静默看门狗（判据=静默非总时长）
+                    turnTracker.onActivity(seat, summary);
                   }
                 }
               } else if (ev.type === 'council_chunk') {
@@ -436,19 +445,24 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                     chunkLive.delete(rid);
                     process.stdout.write(`\r${C_CLEAREOL}`);
                     promptVisible = false;
-                    if (acc.trim() && !seenFinalByRef.has(rid)) {
+                    const hasBody = Boolean(acc.trim() && !seenFinalByRef.has(rid));
+                    if (hasBody) {
                       const fSeat = cSeat || 'daemon';
                       emitLine(renderChunkFinal({ msgId: rid, buffer: acc, from: fSeat }), true);
                       finalByRef.set(rid, fSeat);   // 正式信到达 refs 双对跳渲染（零双行）
                       capRefMap(finalByRef, FINAL_REF_CAP);
-                    } else {
-                      showPrompt();
                     }
+                    // 0.9.43 §1771 件②：回合收束行（有正文且已由 council_message 收束则返回 null 零双行；
+                    // 无回复空应答/0 activity 静默止链必出 ○ 行——CPO 正交例外条款）
+                    const turnEndLine = turnTracker.onChunkDone(cSeat || 'daemon', hasBody);
+                    if (turnEndLine) emitLine(turnEndLine, true);
+                    else showPrompt();
                   } else {
                     const acc = (chunkLive.get(rid) ?? '') + String(ev.delta ?? '');
                     chunkLive.set(rid, acc);
                     process.stdout.write(`\r${C_CLEAREOL}${renderChunkLive({ msgId: rid, buffer: acc, from: cSeat || 'daemon' })}`);
                     promptVisible = false;
+                    if (cSeat) turnTracker.onChunkDelta(cSeat);   // 流式正文吐字刷新静默基准，零误报
                   }
                 }
               } else if (ev.type === 'council_message' && ev.message) {
@@ -457,6 +471,12 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                   // 0.9.31 工①+0.9.40：定稿对滤+selfViewOpts 透传 caller（ws 推自消息同走单行回执 b 形·他席卡零变）
                   const increment = renderNewRows(partitionFinalRows([ev.message], seen, finalByRef, seenFinalByRef), seen, undefined, selfViewOpts());
                   if (increment) { emitLine(increment, true); }
+                  // 0.9.43 §1771 件②：他席正式回复落史后跟回合收束行（activity>=1 出 ✓/⚠，0 activity 快回复免行）
+                  const msgFrom = String(ev.message.from_seat ?? '');
+                  if (msgFrom && msgFrom !== (deps.fromSeat ?? 'ceo')) {
+                    const turnEndLine = turnTracker.onMessage(msgFrom);
+                    if (turnEndLine) emitLine(turnEndLine, true);
+                  }
                   capRefMap(seenFinalByRef, FINAL_REF_CAP);
                   seen.add(id);
                 }
