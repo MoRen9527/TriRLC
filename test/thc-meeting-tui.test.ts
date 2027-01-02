@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
+import { renderMessages, renderMembers, renderRoster, pollMessages, pollMembers, resolvePollMs, handleSlashCommand, memberChangeLines, filterGroupView, pollFlowState, resolveTuiWsUrl, connectionLabel, wsLegStateLine, activityLabel, formatPromptClearPrefix, claimSendReceipt, MEETING_PROMPT } from '../src/cli/thc-meeting-tui.js';
 import { seatColor, C_WHITE, isTestKind, renderNewRows, renderMarkdownAnsi } from '../src/cli/thc-meeting.js';
 
 test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读数+三层线性+seen diff [新] 标注', () => {
@@ -609,4 +609,42 @@ test('TT-Zb 原生 WebSocket 消息分派面（0.9.28 终局形）：onmessage �
   assert.ok(!src.includes('export function parseWsFrames'), 'parseWsFrames 净删照守（解析函数面零在·缓冲/协议面全交内置）');
   assert.ok(!src.includes('net.connect(Number(u.port'), '裸 socket 建连退役照守');
   assert.ok(src.includes('Math.min(2000 * 2 ** wsRetry, 60_000)'), '重连退避照役');
+});
+
+// ── §1771 件① 急修案族（自回显同文暗色双行 bug：跨入口 ws/poll vs HTTP POST .then() 原子认领去重）──
+
+test('SE-1 claimSendReceipt 五路径跨入口竞态防双行（正常序 / wss 先到竞态 / poll 先到竞态 / 无 mid 动作 / 连发同文不同 id）', () => {
+  // 路径① 正常序：POST .then() 先认领→渲染 1 次；随后 ws 到达 seen.has(id)=true 跳过
+  const seen1 = new Set<string>();
+  assert.equal(claimSendReceipt(seen1, 'CV-20270102-29cb'), true, '首次认领放行渲染');
+  assert.equal(seen1.has('CV-20270102-29cb'), true);
+  assert.equal(seen1.has('CV-20270102-29cb'), true, '随后 ws 到达见 seen 已有→跳过');
+
+  // 路径② CEO 19:46 实窗 wss 先到竞态复现：ws 先渲染并 seen.add(id)→随后 .then() 认领返回 false 跳过防同文暗色双行
+  const seen2 = new Set<string>();
+  seen2.add('CV-20270102-29cb');   // 模拟 server.ts:811 broadcastCouncil 经低延迟 wss 先到并落 seen
+  assert.equal(claimSendReceipt(seen2, 'CV-20270102-29cb'), false, 'wss 先到后 .then() 必须跳过（严格单行零双行）');
+
+  // 路径③ poll 先到竞态复现：draw() 先拉到自消息并落 seen→.then() 认领返回 false 跳过
+  const seen3 = new Set<string>(['CV-poll-first']);
+  assert.equal(claimSendReceipt(seen3, 'CV-poll-first'), false, 'poll 先到后 .then() 同样跳过防双行');
+
+  // 路径④ 失败回执 / 非 send 动作（mid 为 undefined/空串）→恒放行不误吞
+  assert.equal(claimSendReceipt(seen2, undefined), true);
+  assert.equal(claimSendReceipt(seen2, ''), true);
+  assert.equal(claimSendReceipt(seen2, null), true);
+
+  // 路径⑤ 用户连发同文两条消息（服务端分配不同 msg_id）→两条均放行零误吞
+  const seen5 = new Set<string>();
+  assert.equal(claimSendReceipt(seen5, 'CV-dup-1'), true);
+  assert.equal(claimSendReceipt(seen5, 'CV-dup-2'), true, '不同 msg_id 同文连发零误吞');
+});
+
+test('SE-2 源级守卫：rl.on("line") 异步回执经 claimSendReceipt(seen, mid) 守卫后才 emitLine（防遗漏竞态）', () => {
+  const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  const lineSeg = src.slice(src.indexOf("rl.on('line'"), src.indexOf("rl.on('close'"));
+  assert.ok(lineSeg.includes('if (claimSendReceipt(seen, mid))'), '异步回执出口必先经 claimSendReceipt 认领');
+  const claimIdx = lineSeg.indexOf('claimSendReceipt(seen, mid)');
+  const emitIdx = lineSeg.indexOf('emitLine(', claimIdx);
+  assert.ok(claimIdx > 0 && emitIdx > claimIdx, 'claimSendReceipt 必须先于 emitLine 执行（原子防竞态）');
 });

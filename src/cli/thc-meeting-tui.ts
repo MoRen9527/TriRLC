@@ -30,6 +30,20 @@ export function formatPromptClearPrefix(promptVisible: boolean): string {
   return promptVisible ? `\r${C_CLEAREOL}` : '';
 }
 
+/** §1771 件① 急修（自回显同文暗色双行 bug）：跨入口（即时回执 vs ws/poll）去重原子认领。
+ *  实锚根因：TCOS server.ts:811 在返回 HTTP POST 响应前先同步 broadcastCouncil，低延迟 wss 推送
+ *  常先于 runMeetingAction(...).then() 到达 TUI——ws 先渲染单行暗色回执并 seen.add(id)，数毫秒后
+ *  .then() 未查 seen.has(mid) 无条件再 emitLine 渲染第二遍（poll 先到同理）。
+ *  本函数在 .then() 输出回执前原子认领：mid 已在 seen → 返回 false 跳过重复渲染；否则登记 seen
+ *  并返回 true 允许渲染。无 mid 动作（失败回执 / ruling / state）恒放行。 */
+export function claimSendReceipt(seen: Set<string>, msgId: unknown): boolean {
+  const id = msgId ? String(msgId) : '';
+  if (!id) return true;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+}
+
 // 视图基元自 thc-meeting 移居（§1426 防环）——re-export 保 tui 面消费路径兼容
 export { renderMessages };
 export type { MessageRow };
@@ -316,13 +330,14 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     if (!m.ok) out(`〔拒〕${m.reason}`);
     else {
       void runMeetingAction(m.action, deps).then((r) => {
-        // §1550 件②+0.9.40 DEM-039 b 形：单行回执（✓ 已发送→…·<40列预览>）暗色输出，先清行首 ❯ 再重绘
-        const isReceipt = r.output.startsWith('✓ 已发送') || r.output.startsWith('已发送') || r.output.startsWith('已裁') || r.output.startsWith('流转');
-        const alreadyStyled = r.output.startsWith(C_DIM) || r.output.startsWith(C_GRAY);
-        emitLine(isReceipt && !alreadyStyled ? `${C_GRAY}${r.output}${C_RESET}` : r.output, true);
-        // §1508：发送成功后 msg_id 预 seen——下拍 poll/ws 零流内追加（回执即显形·旧屏零重绘）
+        // §1508+§1771 件①急修：先原子认领 msg_id——若 wss/poll 已抢先渲染过该自消息则跳过防同文暗色双行
         const mid = r.exitCode === 0 && m.action.action === 'send' ? (r.doc?.message as MessageRow | undefined)?.msg_id : undefined;
-        if (mid) seen.add(String(mid));
+        if (claimSendReceipt(seen, mid)) {
+          // §1550 件②+0.9.40 DEM-039 b 形：单行回执（✓ 已发送→…·<40列预览>）暗色输出，先清行首 ❯ 再重绘
+          const isReceipt = r.output.startsWith('✓ 已发送') || r.output.startsWith('已发送') || r.output.startsWith('已裁') || r.output.startsWith('流转');
+          const alreadyStyled = r.output.startsWith(C_DIM) || r.output.startsWith(C_GRAY);
+          emitLine(isReceipt && !alreadyStyled ? `${C_GRAY}${r.output}${C_RESET}` : r.output, true);
+        }
       });
     }
     showPrompt();
