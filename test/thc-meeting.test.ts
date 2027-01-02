@@ -672,19 +672,24 @@ test('MD11 史行卡缩进（renderMessages 多行 body 续行两空格）+activ
 
 // ── 0.9.38 工⑤三修案族（bug③ 双文回修+activity 落屏/展开·CEO 实窗设计令）──
 
-test('BG1 发信 body 缺省：objective 空=零 body（subject 即全文·bug③ 双文根因销）', async () => {
+test('BG1 发信 body 缺省：objective 空=body 回落 title（0.9.39 P0 急修·server body_required 必填契约照守）', async () => {
   const { runMeetingAction } = await import('../src/cli/thc-meeting.js');
-  let wireBody: unknown = 'SENTINEL';
+  let wireBody: Record<string, unknown> = {};
+  // 协议对表真校验 mock（supreme-council.ts:301,333-334 checkStr(b.body,'body',8000)——防 stub 协议不匹配再犯）
   const fetchFn = (async (url: unknown, init?: { method?: string; body?: unknown }) => {
     if (String(url).includes('/v1/council/messages') && init?.method === 'POST') {
       wireBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (typeof wireBody.body !== 'string' || !wireBody.body.trim()) {
+        return { ok: false, status: 400, json: async () => ({ ok: false, error: 'body_required' }) } as unknown as Response;
+      }
       return { ok: true, status: 200, json: async () => ({ ok: true, message: { msg_id: 'CV-b1', to_seat: 'room', kind: 'chat', state: 'pending', created_at: '2027-01-02T03:00:00Z' } }) } as unknown as Response;
     }
     throw new Error('unexpected call');
   }) as unknown as typeof fetch;
-  await runMeetingAction({ action: 'send', title: 'c-duty-cos跟m-cos打个招呼', type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
-  assert.ok(!('body' in wireBody) || wireBody.body === '' || wireBody.body === undefined, 'objective 空=零 body（subject 即全文·双文根因销）');
-  assert.equal((wireBody as Record<string, unknown>).subject, 'c-duty-cos跟m-cos打个招呼');
+  const r = await runMeetingAction({ action: 'send', title: 'c-duty-cos跟m-cos打个招呼', type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
+  assert.equal(r.exitCode, 0, 'server 契约校验通（零 body_required 拒）');
+  assert.equal(wireBody.body, 'c-duty-cos跟m-cos打个招呼', 'objective 空=body 回落 title 非空');
+  assert.equal(wireBody.subject, 'c-duty-cos跟m-cos打个招呼');
 });
 
 test('BG2 objective 有=body=objective（零 title 拼接·「——」形退役照守）', async () => {
@@ -715,4 +720,56 @@ test('BG4 activity 落屏形：out 落屏+rl.prompt+防重词面（tui 源级·�
   assert.ok(src.includes("out(`${C_GRAY}${phaseMark} ${label}${C_RESET}`)"), 'activity 落屏留痕（out 形·零 \\r 活行）');
   assert.ok(!src.includes("process.stdout.write(`\\r${C_CLEAREOL}${C_GRAY}${phaseMark} ${label}`)"), '旧 \\r 活行形摘守（0.9.38 落屏形替换）');
   assert.ok(src.includes("phase === 'tool_use' ? '●' : '∴'"), '相位分符照守（0.9.37 形）');
+});
+
+// ── 0.9.39 P0 急修契约案族（CTO 裁形④：三路径恒非空 body+渲染双分支零双文）──
+
+test('BG5 mapNaturalToAction→dispatchAction 三路径恒带非空 body 契约（--body/--objective/裸自然语言）', async () => {
+  const { runMeetingAction, mapNaturalToAction } = await import('../src/cli/thc-meeting.js');
+  const sent: Record<string, unknown>[] = [];
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: unknown }) => {
+    if (String(url).includes('/v1/council/messages') && init?.method === 'POST') {
+      const wb = JSON.parse(String(init.body)) as Record<string, unknown>;
+      sent.push(wb);
+      if (typeof wb.body !== 'string' || !(wb.body as string).trim()) {
+        return { ok: false, status: 400, json: async () => ({ ok: false, error: 'body_required' }) } as unknown as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, message: { msg_id: `CV-p${sent.length}`, to_seat: 'room', kind: 'chat', state: 'pending', created_at: '2027-01-02T10:00:00Z' } }) } as unknown as Response;
+    }
+    throw new Error('unexpected call');
+  }) as unknown as typeof fetch;
+
+  // 路径① 裸自然语言（CEO 18:25 实测复现原句）
+  const m1 = mapNaturalToAction('cos在么？你给m-cos发给消息，并让他回复你');
+  assert.ok(m1.ok && m1.action.action === 'send');
+  const r1 = await runMeetingAction(m1.action, { fetchFn, token: 't' });
+  assert.equal(r1.exitCode, 0, '裸自然语言发信通（零 body_required）');
+  assert.ok(typeof sent[0]!.body === 'string' && (sent[0]!.body as string).length > 0, '路径① body 非空');
+
+  // 路径② --objective
+  const r2 = await runMeetingAction({ action: 'send', title: '标题二', objective: '目标二', type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
+  assert.equal(r2.exitCode, 0);
+  assert.equal(sent[1]!.body, '目标二', '路径② body=objective');
+
+  // 路径③ --body 显式恒覆盖
+  const r3 = await runMeetingAction({ action: 'send', title: '标题三', objective: '目标三', body: '显式正文三', type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
+  assert.equal(r3.exitCode, 0);
+  assert.equal(sent[2]!.body, '显式正文三', '路径③ --body 恒覆盖');
+});
+
+test('BG6 body===subject 渲染零双文（普通+re: 两分支同构剥重）', async () => {
+  const { renderMessages } = await import('../src/cli/thc-meeting.js');
+  // 普通分支：subject===body 单显
+  const rows1 = [{ id: 'bg6-1', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '普通单行信', body: '普通单行信', created_at: new Date().toISOString() }];
+  const out1 = renderMessages(rows1);
+  assert.equal((out1.match(/普通单行信/g) ?? []).length, 1, '普通分支 body===subject 单显');
+  // re: 分支：body===subject（re: 无正文形）→引用行单显·正文块零双文
+  const rows2 = [{ id: 'bg6-2', state: 'pending', kind: 'chat', from_seat: 'c-duty-cos', to_seat: 'room', subject: 're: @ceo #CV-1', body: 're: @ceo #CV-1', created_at: new Date().toISOString() }];
+  const out2 = renderMessages(rows2);
+  assert.equal((out2.match(/re: @ceo #CV-1/g) ?? []).length, 1, 're: 分支 body===subject 引用行单显（零双行）');
+  // re: 分支带首行重复+续行正文→剥首行留正文
+  const rows3 = [{ id: 'bg6-3', state: 'pending', kind: 'chat', from_seat: 'c-duty-cos', to_seat: 'room', subject: 're: @ceo #CV-2', body: 're: @ceo #CV-2\n实际回复正文', created_at: new Date().toISOString() }];
+  const out3 = renderMessages(rows3);
+  assert.equal((out3.match(/re: @ceo #CV-2/g) ?? []).length, 1, 're: 首行重复剥');
+  assert.ok(out3.includes('实际回复正文'), 're: 续行正文照显');
 });

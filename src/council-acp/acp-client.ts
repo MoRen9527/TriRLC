@@ -96,7 +96,13 @@ export class AcpClient {
   /** 喂入席信（session/prompt·per-session 单 in-flight——prompt 批=subject+body 文本拼接形）。 */
   async prompt(msg: FeedMessage, onChunk?: (delta: string) => void, onActivity?: (info: { phase: 'thinking' | 'tool_use'; summary: string }) => void): Promise<AgentReply> {
     if (this.state !== 'connected' || !this.sessionId) throw new Error('acp 未连接（prompt 拒）');
-    const text = [msg.subject, msg.body].filter(Boolean).join('\n');
+    // 0.9.39 P0 急修（CTO 裁形③）：body.trim()===subject.trim() 去重（发信侧恒发非空 body 回落 title——
+    // 防 daemon 把单行信拼两遍喂模型·双文源头收口照守）
+    const bodyTrim = (msg.body ?? '').trim();
+    const subjTrim = (msg.subject ?? '').trim();
+    const text = bodyTrim && bodyTrim === subjTrim
+      ? msg.subject
+      : [msg.subject, msg.body].filter(Boolean).join('\n');
     let acc = '';
     // §1617 件三（DEM-062）：活动相位转换节流（内建形）——thinking/tool_use 相位变才 emit
     // （thinking 逐 delta 零逐发=即焚面零打爆·usage/config 面=机制零消费照守）

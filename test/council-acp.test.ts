@@ -575,3 +575,27 @@ test('CA-M daemon ws 腿原生面源级全谱：new WebSocket/onmessage 桥接/�
   assert.ok(!src.includes('encodeFrame'), '帧层零自研面照守（协议面全交 node 内置）');
   assert.ok(src.includes("process.env.THC_COUNCIL_WS_URL ?? ''"), '零配=poll 兜底照守（CA-G1 零破面）');
 });
+
+test('CA-I3 acp-client body===subject 去重（0.9.39 P0 急修·防 daemon 单行信拼两遍喂模型）', async () => {
+  const c = new AcpClient('dsh', '/tmp/x');
+  const inner = c as unknown as { state: string; sessionId: string | null; request: (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>> };
+  inner.state = 'connected'; inner.sessionId = 's';
+  const sentTexts: string[] = [];
+  inner.request = async (_m: string, params: Record<string, unknown>) => {
+    const arr = params.prompt as Array<{ text?: string }> | undefined;
+    sentTexts.push(String(arr?.[0]?.text ?? ''));
+    return { stopReason: 'end_turn' };
+  };
+  // ① body===subject→单份不拼两遍
+  await c.prompt({ msgId: 'm1', from: 'ceo', to: 'room', subject: '单行信', body: '单行信' });
+  assert.equal(sentTexts[0], '单行信', '同文去重（零双份）');
+  // ② trim 同文也去重（首尾空白容错）
+  await c.prompt({ msgId: 'm2', from: 'ceo', to: 'room', subject: '单行信', body: ' 单行信 ' });
+  assert.equal(sentTexts[1], '单行信', 'trim 同文去重');
+  // ③ 异文正常拼接
+  await c.prompt({ msgId: 'm3', from: 'ceo', to: 'room', subject: '标题', body: '正文' });
+  assert.equal(sentTexts[2], '标题\n正文', '异文正常拼接');
+  // ④ body 空→仅 subject
+  await c.prompt({ msgId: 'm4', from: 'ceo', to: 'room', subject: '仅标题', body: '' });
+  assert.equal(sentTexts[3], '仅标题', '空 body 仅 subject');
+});

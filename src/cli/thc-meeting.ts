@@ -352,7 +352,12 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
     const bodyRaw = r.body ? String(r.body) : '';
     if (subjectRaw.startsWith('re:')) {
       const quoteFace = `${C_DIM}${subjectRaw}${C_RESET}${fresh}`;
-      const bodyCard = bodyRaw ? renderMarkdownAnsi(bodyRaw) : '';
+      // 0.9.39 P0 急修（CTO 裁形②）：re: 分支同文首行剥重（与非 re: 分支同构——防 re: 无正文时 body===subject 双行）
+      let reBodyRaw = bodyRaw;
+      if (reBodyRaw && subjectRaw && reBodyRaw.split('\n')[0]?.trim() === subjectRaw.trim()) {
+        reBodyRaw = reBodyRaw.split('\n').slice(1).join('\n');
+      }
+      const bodyCard = reBodyRaw ? renderMarkdownAnsi(reBodyRaw) : '';
       const bodyBlock = bodyCard.split('\n').map((l) => (l === '' ? '' : '  ' + l)).join('\n');   // 0.9.36：头行+正文块全缩进（⑤ AgentPanel 对标）
       const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
       return `${quoteFace}\n${seatColor(from)}${from}${C_RESET}>\n${bodyBlock}${meta}`;
@@ -586,13 +591,13 @@ export async function fetchJournalTail(
 async function dispatchAction(action: MeetingAction, deps: MeetingCliDeps): Promise<MeetingCliResult> {
   const from = deps.fromSeat ?? 'ceo';
   if (action.action === 'send') {
-    // 0.9.38 bug③ 回修（CEO 实窗双文实锚）：objective 空=bodyText 空（零 body——subject 即全文——
-    // 原「title+objective 拼·objective 空=title 落 body」=subject+body 同文双行实锚）；objective 有=body=objective
-    // （title 已在 subject 面·「——」拼接形退役防双文）；显式 --body 恒覆盖照守。
-    const bodyText = action.body ?? (action.objective ? action.objective : '');
+    // 0.9.39 P0 急修（CTO 裁形①·supreme-council.ts:301,333-334 checkStr(b.body,'body',8000) 必填契约照守）：
+    // 恒发非空 body——`action.body ?? (action.objective ? action.objective : action.title)`（0.9.38 省略 body
+    // 违约致自然语言发信被 server 拒 body_required 回归销）；双文渲染由 renderOne 剥首行（普通+re: 同构）承。
+    const bodyText = action.body ?? (action.objective ? action.objective : action.title);
     const r = await callTos(deps, 'POST', '/v1/council/messages', {
       from_seat: from, to_seat: action.toSeat, kind: action.type,
-      subject: action.title, ...(bodyText ? { body: bodyText } : {}),
+      subject: action.title, body: bodyText,
       ...(action.objective ? { refs: { objective: action.objective } } : {}),
     });
     if (r.exitCode !== 0) return viewOfFailure(deps, r);
