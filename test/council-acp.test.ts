@@ -7,7 +7,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpClient, parseSeatBinding, redactSensitiveText, summarizeThoughtText, summarizeToolCall } from '../src/council-acp/acp-client.js';
-import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames, feedAndCollect, createFeedChain, acquireDaemonPidLock, loadSeen, persistSeen, SEEN_PERSIST_MAX, reChainDepth, isProclamation } from '../src/council-acp/daemon.js';
+import {
+  filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames,
+  feedAndCollect, createFeedChain, acquireDaemonPidLock, loadSeen, persistSeen,
+  SEEN_PERSIST_MAX, reChainDepth, isProclamation,
+  isDutySeat, isExplicitlyMentioned, isDutyCrossReplyBlocked,
+  SlidingWindowCircuitBreaker, resolveCircuitBreakerConfig,
+  createFeedGateContext, evaluateFeedAdmission, handleCouncilWsMessage,
+  isSilentReply, extractRefId, buildKnownSeats,
+} from '../src/council-acp/daemon.js';
 
 // ── CA-A 连接态机族 ──
 
@@ -258,7 +266,7 @@ test('CA-G1 daemon ws 订阅通道零配零破（§1558 拍②b·THC_COUNCIL_WS_
   const src = readFileSync(new URL('../src/council-acp/daemon.ts', import.meta.url), 'utf8');
   assert.ok(src.includes("process.env.THC_COUNCIL_WS_URL ?? ''"), 'ws 通道 env 判据在（零配=poll 照守零硬编码）');
   assert.ok(src.includes('seen.add'), 'ws 通道 seen 同集（poll 兜底零重复喂照守）');
-  assert.ok(src.includes("from_seat ?? '') !== cfg.feedSeat"), '回喂守卫照守（自己发的零喂）');
+  assert.ok(src.includes('cand.fromSeat === cfg.feedSeat'), '回喂守卫照守（0.9.44 统一进 evaluateFeedAdmission·自己发的零喂）');
   assert.ok(src.includes('read-cursor'), '游标上报照守（§1537 线零回退）');
 });
 
@@ -575,8 +583,8 @@ test('CA-M daemon ws 腿原生面源级全谱：new WebSocket/onmessage 桥接/�
   const src = readFileSync(new URL('../src/council-acp/daemon.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('new WebSocket(wsUrl)'), '原生 WebSocket 建连在（node 22 内置·§1654 同病同药）');
   assert.ok(src.includes('ws.onmessage = (msgEvent: MessageEvent)'), 'onmessage 分发桥接在（MessageEvent.data 面）');
-  assert.ok(src.includes("ev.type === 'council_message'"), 'council_message 分发面照守');
-  assert.ok(src.includes('reChainDepth(subj, subjectMap)') && src.includes('isProclamation(subj'), '0.9.24 修形①②照守（链深+宣言零喂·ws 面）');
+  assert.ok(src.includes("ev.type !== 'council_message'") && src.includes('handleCouncilWsMessage('), 'council_message 分发面照守（0.9.44 统一经 handleCouncilWsMessage 走双入口同闸）');
+  assert.ok(src.includes('reChainDepth(subj, gateCtx.subjectMap') && src.includes('isProclamation(subj, cand.body)'), '0.9.24+0.9.44 修形①②照守（统一闸链内链深+宣言零喂·ws/poll 同闸）');
   assert.ok(src.includes('ws.onclose') && src.includes('Math.min(cfg.retryMs * 2 ** wsRetry, 60_000)'), '断线重连退避照守');
   assert.ok(!src.includes('Upgrade: websocket'), '裸 socket 手写握手退役照守（自研 ws 线第二处净形）');
   assert.ok(!src.includes('encodeFrame'), '帧层零自研面照守（协议面全交 node 内置）');
@@ -593,18 +601,19 @@ test('CA-I3 acp-client body===subject 去重（0.9.39 P0 急修·防 daemon 单�
     sentTexts.push(String(arr?.[0]?.text ?? ''));
     return { stopReason: 'end_turn' };
   };
-  // ① body===subject→单份不拼两遍
+  const GUIDE = '〔若按防抢答规则决定静默不进房，请仅输出单行 NO_REPLY，勿输出任何括号旁白〕';
+  // ① body===subject→单份不拼两遍 + 末尾附 0.9.44 补盲④ NO_REPLY 协议指引
   await c.prompt({ msgId: 'm1', from: 'ceo', to: 'room', subject: '单行信', body: '单行信' });
-  assert.equal(sentTexts[0], '单行信', '同文去重（零双份）');
+  assert.equal(sentTexts[0], `单行信\n\n${GUIDE}`, '同文去重（零双份）且附 NO_REPLY 协议指引');
   // ② trim 同文也去重（首尾空白容错）
   await c.prompt({ msgId: 'm2', from: 'ceo', to: 'room', subject: '单行信', body: ' 单行信 ' });
-  assert.equal(sentTexts[1], '单行信', 'trim 同文去重');
-  // ③ 异文正常拼接
+  assert.equal(sentTexts[1], `单行信\n\n${GUIDE}`, 'trim 同文去重');
+  // ③ 异文正常拼接 + 指引
   await c.prompt({ msgId: 'm3', from: 'ceo', to: 'room', subject: '标题', body: '正文' });
-  assert.equal(sentTexts[2], '标题\n正文', '异文正常拼接');
-  // ④ body 空→仅 subject
+  assert.equal(sentTexts[2], `标题\n正文\n\n${GUIDE}`, '异文正常拼接 + 指引');
+  // ④ body 空→仅 subject + 指引
   await c.prompt({ msgId: 'm4', from: 'ceo', to: 'room', subject: '仅标题', body: '' });
-  assert.equal(sentTexts[3], '仅标题', '空 body 仅 subject');
+  assert.equal(sentTexts[3], `仅标题\n\n${GUIDE}`, '空 body 仅 subject + 指引');
 });
 
 // ── activity 跨仓窗白盒案族（CTO 三点裁 APPROVE·D-46 一票否决硬门+提取格式化+精细节流）──
@@ -740,4 +749,336 @@ test('AC-4 CTO 裁②精细节流：连续 3 工具零吞并+tool_call 重置思
 
   resolveReq({ stopReason: 'end_turn' });
   await pr;
+});
+
+// ── CB 0.9.44 P0 三层硬断路器 + 补盲④⑤全覆白盒（CTO 20:52 裁形 + 20:53 并窗补盲）──
+
+test('CB-1 必覆① 174+ 复现场景：双值席星形+链式 re: 互答→零进模型（含无 #id 任意 ^re[:：]）', async () => {
+  const logs: string[] = [];
+  const nowMs = 1_700_000_000_000;
+  const gateCtx = createFeedGateContext({
+    env: {},
+    nowFn: () => nowMs,
+    log: (s) => logs.push(s),
+    circuitBreaker: new SlidingWindowCircuitBreaker({ maxPerMin: 100, cooldownMs: 300_000, nowFn: () => nowMs }),
+  });
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-coo' };
+  cfg.seatBinding = new Map([['c-duty-coo', 'r-duty-coo'], ['c-duty-cos', 'r-duty-cos']]);
+  const seen = new Set<string>();
+  const bootAt = '2027-01-02T12:00:00.000Z';
+
+  // ① 链式互答：c-duty-cos 连发 5 轮 re: 互答（含全角冒号、无 #id 形态）→ 零进模型
+  const chainRows = [
+    { msg_id: 'ch-0', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '原始工作检查', body: '汇报现态', created_at: '2027-01-02T12:40:00.000Z' },
+    { msg_id: 'ch-1', from_seat: 'c-duty-cos', to_seat: 'room', kind: 'chat', subject: 're: @c-duty-cos #ch-0', body: '互答第1条', created_at: '2027-01-02T12:40:01.000Z' },
+    { msg_id: 'ch-2', from_seat: 'c-duty-cos', to_seat: 'room', kind: 'chat', subject: 'RE：全角无id互答', body: '互答第2条', created_at: '2027-01-02T12:40:02.000Z' },
+    { msg_id: 'ch-3', from_seat: 'c-duty-cos', to_seat: 'room', kind: 'chat', subject: 're: 急停令在役不回执不是宣言因为未带关键词', body: '互答第3条', created_at: '2027-01-02T12:40:03.000Z' },
+    { msg_id: 'ch-4', from_seat: 'c-duty-cos', to_seat: 'room', kind: 'chat', subject: 're: @c-duty-cos #ch-0', body: '星形互答第4条', refs_json: '{"reply_to":"ch-0"}', created_at: '2027-01-02T12:40:04.000Z' },
+  ];
+  const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: chainRows }) })) as unknown as typeof fetch;
+  const { client, prompts } = mkMockClient(['ok']);
+  const res = await runCouncilPollOnce(cfg, client, seen, { fetchFn }, undefined, bootAt, undefined, undefined, gateCtx);
+  // 仅原始人席问 ch-0 进入模型；所有值席 re: 互答 ch-1..ch-4 全部拒喂零进模型
+  assert.deepEqual(prompts.map((p) => p.subject), ['原始工作检查'], '双值席链式+无id+星形 re: 互答零进模型（仅原始人席问进入）');
+  assert.equal(res.fed, 1);
+  assert.ok(seen.has('ch-1') && seen.has('ch-2') && seen.has('ch-3') && seen.has('ch-4'), '被硬闸拒喂的互答件全部落 seen');
+  assert.ok(logs.some((l) => l.includes('硬闸 A 拒喂')), '硬闸 A 拒喂留痕');
+
+  // ② 星形互答专项（绕过无 @ 场景：假设同原信 M0 下不同值席连发 >2 条 re: 且显式点名也不超上限）
+  const starCtx = createFeedGateContext({
+    env: {},
+    nowFn: () => nowMs,
+    circuitBreaker: new SlidingWindowCircuitBreaker({ maxPerMin: 100, cooldownMs: 300_000, nowFn: () => nowMs }),
+  });
+  const starCfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-coo' };
+  const starSeen = new Set<string>();
+  const fedIds: string[] = [];
+  const mockFeed = async (m: FeedMessage) => { fedIds.push(m.msgId); return 1; };
+  // 模拟已有 2 条值席 re: 指向同原信 M0（分别来自 r-duty-cos 与 c-duty-cto）
+  starCtx.dutyRepliesByRef.set('M0', new Set(['s1', 's2']));
+  // 第 3 条指向同原信 M0 且显式点名 @c-duty-coo（过闸 A，但被硬闸 C 同原信计数 >2 拦死！）
+  const dStar = evaluateFeedAdmission(
+    { id: 's3', fromSeat: 'c-duty-cos', toSeat: 'room', subject: 're: @c-duty-coo #M0', body: '星形第3条', refsRaw: '{"reply_to":"M0"}' },
+    starCfg,
+    starSeen,
+    bootAt,
+    starCtx,
+  );
+  assert.equal(dStar.admit, false);
+  if (!dStar.admit) {
+    assert.equal(dStar.reason, 'ref_duty_reply_limit', '同原信值席 re: >2 硬闸 C 拦死星形互答');
+    assert.equal(dStar.recordSeen, true);
+  }
+  void mockFeed;
+
+  // ③ reChainDepth 放宽验证：非 @x #id 的任意 ^re[:：] 不再返 0
+  assert.equal(reChainDepth('re: 纯文本无id', new Map()), 1, '任意 ^re: 至少链深 1');
+  assert.equal(reChainDepth('RE：全角冒号无id', new Map()), 1, '全角 RE： 至少链深 1');
+  assert.equal(reChainDepth('Re: 带引用 #x', new Map([['x', 're: 上级']])), 2);
+});
+
+test('CB-2 必覆② 显式 @c-duty-cos 点名放行 + 严格词边界防前缀误伤 + COUNCIL_DUTY_SEATS 配置化', () => {
+  assert.equal(isDutySeat('c-duty-cos', {}), true);
+  assert.equal(isDutySeat('c-duty-cto', {}), true);
+  assert.equal(isDutySeat('m-duty-sde', {}), true);
+  assert.equal(isDutySeat('r-duty-fsd', {}), true);
+  assert.equal(isDutySeat('ceo', {}), false, '人席 ceo 恒 false');
+  assert.equal(isDutySeat('m-cos', {}), false, '人席 m-cos 恒 false');
+  assert.equal(isDutySeat('m-cto', {}), false, '人席 m-cto 恒 false');
+  // COUNCIL_DUTY_SEATS env 可覆（追加自定义值席名）
+  assert.equal(isDutySeat('x-duty-custom', { COUNCIL_DUTY_SEATS: 'x-duty-custom, c-duty-cos' }), true);
+  assert.equal(isDutySeat('ceo', { COUNCIL_DUTY_SEATS: 'x-duty-custom, c-duty-cos' }), false);
+
+  // 严格词边界：@c-duty-cos 放行，@c-duty-cos-v2 不误匹配
+  assert.equal(isExplicitlyMentioned('re: @c-duty-cos 请协同核对', 'c-duty-cos'), true);
+  assert.equal(isExplicitlyMentioned('re: @c-duty-cos：核对', 'c-duty-cos'), true);
+  assert.equal(isExplicitlyMentioned('re: @c-duty-cos-v2 请核对', 'c-duty-cos'), false, '防前缀误伤');
+  assert.equal(isExplicitlyMentioned('re: @c-duty-cos2 请核对', 'c-duty-cos'), false, '防数字后缀误伤');
+
+  // 显式 @c-duty-cos 点名放行
+  const ctx = createFeedGateContext({ env: {} });
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  const dAllow = evaluateFeedAdmission(
+    { id: 'm-mention', fromSeat: 'c-duty-coo', toSeat: 'room', subject: 're: @c-duty-cos #M0 请交叉验证', body: '请核验第 2 点' },
+    cfg,
+    new Set(),
+    undefined,
+    ctx,
+  );
+  assert.equal(dAllow.admit, true, '显式 @c-duty-cos 点名放行');
+
+  // 未点名（仅 @c-duty-cos-v2）拒喂
+  const dBlock = evaluateFeedAdmission(
+    { id: 'm-prefix', fromSeat: 'c-duty-coo', toSeat: 'room', subject: 're: @c-duty-cos-v2 #M0', body: '非点名本席' },
+    cfg,
+    new Set(),
+    undefined,
+    ctx,
+  );
+  assert.equal(dBlock.admit, false);
+  if (!dBlock.admit) assert.equal(dBlock.reason, 'duty_cross_reply_blocked');
+});
+
+test('CB-3 必覆③ 人席（ceo / m-cos / m-cto）发 re: 零误伤', () => {
+  const ctx = createFeedGateContext({ env: {} });
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  const seen = new Set<string>();
+  for (const [idx, human] of ['ceo', 'm-cos', 'm-cto'].entries()) {
+    assert.equal(isDutyCrossReplyBlocked(human, 'c-duty-cos', 're: @c-duty-coo #old', {}), false, `人席 ${human} 零触发硬闸 A`);
+    const d = evaluateFeedAdmission(
+      { id: `h-${idx}`, fromSeat: human, toSeat: 'room', subject: `re: @c-duty-coo #root-${idx}`, body: '人席追问进度' },
+      cfg,
+      seen,
+      undefined,
+      ctx,
+    );
+    assert.equal(d.admit, true, `人席 ${human} 发 re: 正常放行零误伤`);
+  }
+});
+
+test('CB-4 必覆④ 硬闸 B 滑窗 6/min 第 7 次硬熔断 + 冷却期拒喂 + 冷却后半开恢复 + env 兜底三律', () => {
+  // 兜底三律配置解析
+  assert.deepEqual(resolveCircuitBreakerConfig({}), { maxPerMin: 6, cooldownMs: 300_000 });
+  assert.deepEqual(resolveCircuitBreakerConfig({ COUNCIL_ACP_FEED_MAX_PER_MIN: '4', COUNCIL_ACP_CIRCUIT_COOLDOWN_MS: '60000' }), { maxPerMin: 4, cooldownMs: 60_000 });
+  assert.deepEqual(resolveCircuitBreakerConfig({ COUNCIL_ACP_FEED_MAX_PER_MIN: '0', COUNCIL_ACP_CIRCUIT_COOLDOWN_MS: 'bad' }), { maxPerMin: 6, cooldownMs: 300_000 });
+
+  let now = 1_000_000;
+  const cb = new SlidingWindowCircuitBreaker({ nowFn: () => now });   // 缺省 6/min, 300_000ms
+  // 前 6 次全部放行
+  for (let i = 1; i <= 6; i++) {
+    const r = cb.tryAcquire(now);
+    assert.equal(r.allowed, true, `第 ${i} 次放行`);
+    assert.equal(r.count, i);
+    now += 1_000;
+  }
+  // 第 7 次（60s 窗内）→ 硬熔断触发！
+  const r7 = cb.tryAcquire(now);
+  assert.equal(r7.allowed, false, '6/min 第 7 次硬熔断');
+  assert.equal(r7.reason, 'rate_limit_tripped');
+  assert.equal(r7.justTripped, true);
+  assert.equal(r7.cooldownUntil, now + 300_000);
+
+  // 冷却期内（+299s）持续拒喂
+  now += 299_000;
+  const rCool = cb.tryAcquire(now);
+  assert.equal(rCool.allowed, false, '冷却期内拒喂');
+  assert.equal(rCool.reason, 'circuit_cooldown');
+  assert.equal(rCool.justTripped, false);
+
+  // 冷却期满（+300s）→ 半开恢复放行并计为窗口第 1 条
+  now += 1_000;
+  const rRec = cb.tryAcquire(now);
+  assert.equal(rRec.allowed, true, '冷却期满半开恢复');
+  assert.equal(rRec.reason, 'half_open_recovered');
+  assert.equal(rRec.count, 1);
+  assert.equal(cb.snapshot(now).open, false);
+});
+
+test('CB-5 必覆⑤ 硬闸 C② 宣言件否定短语剥离：「无需回复/不用处理」准确拦住 + 真实新令零误杀', () => {
+  assert.equal(isProclamation('已阅', '无需回复，不用处理'), true, '无需回复/不用处理 不再误触发令形动词');
+  assert.equal(isProclamation('re: @c-duty-cos #1', '已阅，不必执行，毋须处置，零回复，不回执'), true);
+  assert.equal(isProclamation('re: @x #1', '按 §1611 收执不复执、§1622 纯确认件静默处理，不回执'), true);
+  assert.equal(isProclamation('re: @x #1', '本件为零应答件，不进房发信'), true);
+  // 真实新令（剥离否定短语后仍含「请」）不误杀
+  assert.equal(isProclamation('已阅', '无需回复旧件，但请重新检查 8709 证书'), false, '真实新令零误杀');
+  assert.equal(isProclamation('已阅', '不用处理这个？还是需要查？'), false, '带问号非宣言');
+});
+
+test('CB-6 必覆⑥ ws 与 poll 双入口同闸集成：共用同一 gateCtx 与同一熔断器实例，零漏网', async () => {
+  let now = 2_000_000;
+  const logs: string[] = [];
+  const gateCtx = createFeedGateContext({
+    env: {},
+    nowFn: () => now,
+    log: (l) => logs.push(l),
+    circuitBreaker: new SlidingWindowCircuitBreaker({ maxPerMin: 3, cooldownMs: 300_000, nowFn: () => now }),
+  });
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos'], ['c-duty-coo', 'r-duty-coo']]);
+  cfg.callerSeatNames = new Set(['m-cos']);
+  const seen = new Set<string>();
+  const bootAt = '2027-01-02T12:00:00.000Z';
+  const fed: string[] = [];
+  const feedOne = async (m: FeedMessage) => { fed.push(m.msgId); return 1; };
+  const persist = () => {};
+
+  // ① poll 喂 2 条人席消息（计 2/3）
+  const pollRows = [
+    { msg_id: 'p1', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '问1', body: 'b1', created_at: '2027-01-02T12:01:00.000Z' },
+    { msg_id: 'p2', from_seat: 'm-cos', to_seat: 'room', kind: 'chat', subject: '问2', body: 'b2', created_at: '2027-01-02T12:02:00.000Z' },
+  ];
+  const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: pollRows }) })) as unknown as typeof fetch;
+  const { client } = mkMockClient(['ok']);
+  const pr = await runCouncilPollOnce(cfg, client, seen, { fetchFn }, feedOne, bootAt, persist, undefined, gateCtx);
+  assert.equal(pr.fed, 2);
+
+  // ② ws 喂第 3 条人席消息（计 3/3，达上限）
+  const w3 = handleCouncilWsMessage(
+    { type: 'council_message', message: { msg_id: 'w3', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '问3', body: 'b3', created_at: '2027-01-02T12:03:00.000Z' } },
+    cfg, seen, bootAt, gateCtx, feedOne, persist,
+  );
+  assert.equal(w3.admitted, true);
+  assert.deepEqual(fed, ['p1', 'p2', 'w3']);
+
+  // ③ ws 来第 4 条人席消息 → 命中同一熔断器触发熔断拒喂！
+  const w4 = handleCouncilWsMessage(
+    { type: 'council_message', message: { msg_id: 'w4', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '问4', body: 'b4', created_at: '2027-01-02T12:03:05.000Z' } },
+    cfg, seen, bootAt, gateCtx, feedOne, persist,
+  );
+  assert.equal(w4.admitted, false);
+  assert.equal(w4.reason, 'circuit_tripped', 'ws 入口第 4 次（跨入口总第 4>3）被共享熔断器硬拦');
+  assert.ok(seen.has('w4'), '熔断拒喂落 seen 防恢复后风暴重放');
+
+  // ④ poll 在冷却期内再拉第 5 条 → 同样被共享熔断器冷却拒喂！
+  const pollRows2 = [
+    { msg_id: 'p5', from_seat: 'ceo', to_seat: 'room', kind: 'chat', subject: '问5', body: 'b5', created_at: '2027-01-02T12:03:10.000Z' },
+  ];
+  const fetchFn2 = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, messages: pollRows2 }) })) as unknown as typeof fetch;
+  const pr2 = await runCouncilPollOnce(cfg, client, seen, { fetchFn: fetchFn2 }, feedOne, bootAt, persist, undefined, gateCtx);
+  assert.equal(pr2.fed, 0, 'poll 入口冷却期内同样拒喂');
+  assert.ok(seen.has('p5'));
+  assert.ok(logs.some((l) => l.includes('硬闸 B 熔断触发')));
+
+  // ⑤ ws 入口收值席 re: 互答 → 同走硬闸 A 拒喂
+  const wLoop = handleCouncilWsMessage(
+    { type: 'council_message', message: { msg_id: 'wl1', from_seat: 'c-duty-coo', to_seat: 'room', kind: 'chat', subject: 're: @c-duty-cos #p1', body: '互答', created_at: '2027-01-02T12:03:15.000Z' } },
+    cfg, seen, bootAt, gateCtx, feedOne, persist,
+  );
+  assert.equal(wLoop.admitted, false);
+});
+
+test('CB-7 补盲④白盒①：isSilentReply 哨兵/单行<=80字纯括号旁白→返 0 零 POST；多行/长正文零误杀', async () => {
+  // 纯函数全谱
+  assert.equal(isSilentReply(''), true);
+  assert.equal(isSilentReply('   \n\t  '), true);
+  assert.equal(isSilentReply('NO_REPLY'), true);
+  assert.equal(isSilentReply('  [NO_REPLY]  '), true);
+  assert.equal(isSilentReply('（NO_REPLY）'), true);
+  assert.equal(isSilentReply('（我静默，不进房发信）'), true);
+  assert.equal(isSilentReply('(按 §1611 静默旁观，不回复)'), true);
+  assert.equal(isSilentReply('【静默旁观，零动作】'), true);
+  assert.equal(isSilentReply('（按防抢答规则，本件定向他席，无需回复）'), true);
+  // 严防误杀正常正文
+  assert.equal(isSilentReply('（第一行静默\n第二行正常正文）'), false, '多行带括号正文不误杀');
+  assert.equal(isSilentReply('（静默说明：' + '字'.repeat(80) + '）'), false, '超 80 字不误杀');
+  assert.equal(isSilentReply('（说明）正常回复正文，请查阅'), false, '非纯括号包裹不误杀');
+  assert.equal(isSilentReply('（静默吗？）'), false, '带问号不误杀');
+  assert.equal(isSilentReply('正常回复内容'), false);
+
+  // feedAndCollect 实跑：NO_REPLY 与单行纯括号静默旁白均返 0 且零 POST /v1/council/messages，且发 done:true
+  for (const [idx, replyText] of ['NO_REPLY', '（按防抢答规则静默旁观，不进房发信）'].entries()) {
+    const posts: Array<{ url: string; method?: string }> = [];
+    const chunks: Array<{ done: boolean }> = [];
+    const fetchFn = (async (url: unknown, init?: { method?: string }) => {
+      posts.push({ url: String(url), method: init?.method });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const client = {
+      connect: async () => 's',
+      prompt: async () => ({ sessionId: 's', text: replyText, stopReason: 'end_turn' }),
+      close: async () => {},
+    };
+    const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-coo' };
+    const n = await feedAndCollect(
+      cfg,
+      client,
+      { msgId: `sr-${idx}`, from: 'c-duty-cos', to: 'room', subject: '探针', body: '内容' },
+      { fetchFn, chunkPost: (p) => chunks.push({ done: p.done }) },
+    );
+    assert.equal(n, 0, `静默回复 "${replyText}" 必须返 0`);
+    assert.ok(!posts.some((p) => p.url.includes('/v1/council/messages') && p.method === 'POST'), '零 POST /v1/council/messages');
+    assert.ok(chunks.some((c) => c.done === true), '发 done:true 与 0.9.43 TUI ○ 无回复契合');
+  }
+});
+
+test('CB-8 补盲⑤白盒②：ws.onmessage 补走 filterFeedView 定向过滤（to=m-cos 零喂 / to=本席与 room 进后续闸链）', () => {
+  const gateCtx = createFeedGateContext({ env: {} });
+  const cfg = { ...resolveCouncilAcpConfig({} as NodeJS.ProcessEnv), feedSeat: 'c-duty-cos' };
+  cfg.seatBinding = new Map([['c-duty-cos', 'r-duty-cos'], ['c-duty-coo', 'r-duty-coo']]);
+  cfg.callerSeatNames = new Set(['m-cos']);
+  const known = buildKnownSeats(cfg);
+  const seen = new Set<string>();
+  const fed: string[] = [];
+  const feedOne = async (m: FeedMessage) => { fed.push(m.msgId); return 1; };
+  let persistCount = 0;
+  const persist = () => { persistCount += 1; };
+
+  // ① 本次事故直接导火索复现：to=m-cos 私信（7756）→ c-duty-cos 经 ws 收到→ filterFeedView 拦截零喂入
+  const rPriv = handleCouncilWsMessage(
+    { type: 'council_message', message: { msg_id: '7756', from_seat: 'c-duty-coo', to_seat: 'm-cos', kind: 'chat', subject: '【探针】跨机发信实测', body: 'x' } },
+    cfg, seen, undefined, gateCtx, feedOne, persist, known,
+  );
+  assert.equal(rPriv.admitted, false);
+  assert.equal(rPriv.reason, 'filtered_by_feed_view', 'to=m-cos 私信被 filterFeedView 挡在门外');
+  assert.equal(fed.length, 0);
+  assert.ok(seen.has('7756'), '定向他席私信记 seen 零重拉');
+
+  // ② to=c-duty-coo 定向信 → c-duty-cos 零喂入
+  const rOther = handleCouncilWsMessage(
+    { type: 'council_message', message: { msg_id: 'ae66', from_seat: 'c-duty-cos', to_seat: 'c-duty-coo', kind: 'chat', subject: '四问', body: 'x' } },
+    cfg, seen, undefined, gateCtx, feedOne, persist, known,
+  );
+  assert.equal(rOther.admitted, false);
+  assert.equal(rOther.reason, 'filtered_by_feed_view');
+  assert.equal(fed.length, 0);
+
+  // ③ to=c-duty-cos 定向人席信 → 正常放行进模型
+  const rSelf = handleCouncilWsMessage(
+    { type: 'council_message', message: { msg_id: 'd-self', from_seat: 'ceo', to_seat: 'c-duty-cos', kind: 'chat', subject: '定向问 cos', body: '请汇报' } },
+    cfg, seen, undefined, gateCtx, feedOne, persist, known,
+  );
+  assert.equal(rSelf.admitted, true);
+  assert.deepEqual(fed, ['d-self']);
+
+  // ④ to=room 人席广播 → 正常放行进模型
+  const rRoom = handleCouncilWsMessage(
+    { type: 'council_message', message: { msg_id: 'r-bc', from_seat: 'm-cos', to_seat: 'room', kind: 'chat', subject: '房聊广播', body: '各位报态' } },
+    cfg, seen, undefined, gateCtx, feedOne, persist, known,
+  );
+  assert.equal(rRoom.admitted, true);
+  assert.deepEqual(fed, ['d-self', 'r-bc']);
+  assert.ok(persistCount >= 4);
+  // extractRefId 边界顺手覆验
+  assert.equal(extractRefId('re: @x #fallback-id', '{"reply_to":"json-id"}'), 'json-id');
+  assert.equal(extractRefId('re: @x #fallback-id', '{broken'), 'fallback-id');
 });

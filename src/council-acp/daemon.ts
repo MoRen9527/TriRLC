@@ -121,6 +121,245 @@ export interface CouncilAcpDeps {
   lockPath?: string;
   /** pid 存活断言注入缝（白盒双实例案·缺省 process.kill(pid,0) 探活）。 */
   pidAlive?: (pid: number) => boolean;
+  /** 0.9.44 三层硬断路器共享上下文注入缝（ws 与 poll 双入口共用同一闸链与同一熔断器实例）。 */
+  gateCtx?: FeedGateContext;
+}
+
+// ── 0.9.44 P0 三层硬断路器（CTO 20:52 急件裁形·§1789 §1611 环病活体复发根治）──
+
+export const DEFAULT_DUTY_SEATS: ReadonlyArray<string> = [
+  'c-duty-cos', 'c-duty-coo', 'c-duty-cto',
+  'm-duty-cos', 'm-duty-coo',
+  'r-duty-cos', 'r-duty-coo',
+];
+const DUTY_SEAT_PATTERN = /^(c|m|r)-duty-/i;
+
+export const DEFAULT_FEED_MAX_PER_MIN = 6;
+export const DEFAULT_CIRCUIT_COOLDOWN_MS = 300_000;   // 5min
+export const CIRCUIT_WINDOW_MS = 60_000;              // 60s 滑窗
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 硬闸 A①：判定是否自动值席（兜底三律：COUNCIL_DUTY_SEATS 逗号串可覆；未配/全空段=缺省七席 ∪ /^(c|m|r)-duty-/；
+ *  人席 ceo/m-cos/m-cto 等恒 false）。 */
+export function isDutySeat(
+  seat: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const s = seat.trim();
+  if (!s) return false;
+  const raw = (env.COUNCIL_DUTY_SEATS ?? '').trim();
+  if (raw) {
+    const configured = raw.split(',').map((x) => x.trim()).filter(Boolean);
+    if (configured.length > 0) {
+      return configured.includes(s) || DUTY_SEAT_PATTERN.test(s);
+    }
+  }
+  return DEFAULT_DUTY_SEATS.includes(s) || DUTY_SEAT_PATTERN.test(s);
+}
+
+/** 硬闸 A②：严格词边界匹配 `@${feedSeat}`（防 `@c-duty-cos` 误伤 `@c-duty-cos-v2` 前缀）。 */
+export function isExplicitlyMentioned(subject: string, feedSeat: string): boolean {
+  const target = feedSeat.trim();
+  if (!subject || !target) return false;
+  const re = new RegExp(`@${escapeRegExp(target)}(?![A-Za-z0-9_-])`);
+  return re.test(subject);
+}
+
+/** 硬闸 A③：值席↔值席 `re:` 互答硬闸判定（非显式 `@${feedSeat}` 点名一律拒喂）。 */
+export function isDutyCrossReplyBlocked(
+  fromSeat: string,
+  feedSeat: string,
+  subject: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return isDutySeat(fromSeat, env)
+    && isDutySeat(feedSeat, env)
+    && /^re[:：]/i.test(subject.trim())
+    && !isExplicitlyMentioned(subject, feedSeat);
+}
+
+export interface CircuitBreakerConfig {
+  maxPerMin: number;
+  cooldownMs: number;
+}
+
+/** 硬闸 B 配置解析（兜底三律：COUNCIL_ACP_FEED_MAX_PER_MIN 缺省 6 + COUNCIL_ACP_CIRCUIT_COOLDOWN_MS 缺省 300_000）。 */
+export function resolveCircuitBreakerConfig(
+  env: Record<string, string | undefined> = process.env,
+): CircuitBreakerConfig {
+  const maxRaw = Number(env.COUNCIL_ACP_FEED_MAX_PER_MIN);
+  const maxPerMin = Number.isFinite(maxRaw) && maxRaw >= 1 ? Math.floor(maxRaw) : DEFAULT_FEED_MAX_PER_MIN;
+  const cdRaw = Number(env.COUNCIL_ACP_CIRCUIT_COOLDOWN_MS);
+  const cooldownMs = Number.isFinite(cdRaw) && cdRaw >= 1000 ? Math.floor(cdRaw) : DEFAULT_CIRCUIT_COOLDOWN_MS;
+  return { maxPerMin, cooldownMs };
+}
+
+export interface CircuitAcquireResult {
+  allowed: boolean;
+  reason: 'ok' | 'half_open_recovered' | 'rate_limit_tripped' | 'circuit_cooldown';
+  count: number;
+  limit: number;
+  cooldownUntil?: number;
+  justTripped?: boolean;
+}
+
+/** 硬闸 B：进程内 60s 滑窗频控硬熔断器（ws 与 poll 双入口共用唯一实例，零漏网）。 */
+export class SlidingWindowCircuitBreaker {
+  readonly maxPerMin: number;
+  readonly cooldownMs: number;
+  private readonly nowFn: () => number;
+  private timestamps: number[] = [];
+  private cooldownUntil = 0;
+
+  constructor(opts: Partial<CircuitBreakerConfig> & { nowFn?: () => number } = {}) {
+    this.maxPerMin = opts.maxPerMin !== undefined && Number.isFinite(opts.maxPerMin) && opts.maxPerMin >= 1
+      ? Math.floor(opts.maxPerMin)
+      : DEFAULT_FEED_MAX_PER_MIN;
+    this.cooldownMs = opts.cooldownMs !== undefined && Number.isFinite(opts.cooldownMs) && opts.cooldownMs >= 1000
+      ? Math.floor(opts.cooldownMs)
+      : DEFAULT_CIRCUIT_COOLDOWN_MS;
+    this.nowFn = opts.nowFn ?? (() => Date.now());
+  }
+
+  tryAcquire(nowMs?: number): CircuitAcquireResult {
+    const t = nowMs ?? this.nowFn();
+    // 清理 60s 滑窗外记录
+    while (this.timestamps.length > 0 && t - this.timestamps[0]! >= CIRCUIT_WINDOW_MS) {
+      this.timestamps.shift();
+    }
+    if (this.cooldownUntil > 0) {
+      if (t < this.cooldownUntil) {
+        return {
+          allowed: false,
+          reason: 'circuit_cooldown',
+          count: this.timestamps.length,
+          limit: this.maxPerMin,
+          cooldownUntil: this.cooldownUntil,
+          justTripped: false,
+        };
+      }
+      // 冷却期满：半开恢复并计本次为窗口首条
+      this.cooldownUntil = 0;
+      this.timestamps = [t];
+      return {
+        allowed: true,
+        reason: 'half_open_recovered',
+        count: 1,
+        limit: this.maxPerMin,
+        justTripped: false,
+      };
+    }
+    if (this.timestamps.length >= this.maxPerMin) {
+      // 达上限（如 6/min 后的第 7 次）：硬熔断并进入冷却期
+      this.cooldownUntil = t + this.cooldownMs;
+      return {
+        allowed: false,
+        reason: 'rate_limit_tripped',
+        count: this.timestamps.length,
+        limit: this.maxPerMin,
+        cooldownUntil: this.cooldownUntil,
+        justTripped: true,
+      };
+    }
+    this.timestamps.push(t);
+    return {
+      allowed: true,
+      reason: 'ok',
+      count: this.timestamps.length,
+      limit: this.maxPerMin,
+      justTripped: false,
+    };
+  }
+
+  snapshot(nowMs?: number): { count: number; limit: number; open: boolean; cooldownUntil: number } {
+    const t = nowMs ?? this.nowFn();
+    return {
+      count: this.timestamps.filter((ts) => t - ts < CIRCUIT_WINDOW_MS).length,
+      limit: this.maxPerMin,
+      open: this.cooldownUntil > t,
+      cooldownUntil: this.cooldownUntil,
+    };
+  }
+}
+
+/** ws 与 poll 双入口共享的统一闸链上下文（startCouncilAcpDaemon 建唯一实例）。 */
+export interface FeedGateContext {
+  subjectMap: Map<string, string>;
+  /** 同原信 refId 下已见值席 re: 消息 id 集（refId → Set<msgId>，防星形互答 >2）。 */
+  dutyRepliesByRef: Map<string, Set<string>>;
+  circuitBreaker: SlidingWindowCircuitBreaker;
+  env?: Record<string, string | undefined>;
+  nowFn?: () => number;
+  log?: (s: string) => void;
+}
+
+export function createFeedGateContext(opts: {
+  env?: Record<string, string | undefined>;
+  nowFn?: () => number;
+  log?: (s: string) => void;
+  circuitBreaker?: SlidingWindowCircuitBreaker;
+} = {}): FeedGateContext {
+  const env = opts.env ?? process.env;
+  const cbCfg = resolveCircuitBreakerConfig(env);
+  return {
+    subjectMap: new Map<string, string>(),
+    dutyRepliesByRef: new Map<string, Set<string>>(),
+    circuitBreaker: opts.circuitBreaker ?? new SlidingWindowCircuitBreaker({ ...cbCfg, nowFn: opts.nowFn }),
+    env,
+    nowFn: opts.nowFn,
+    log: opts.log,
+  };
+}
+
+/** 从 refs_json / refs 对象或 subject `#id` 提取原信 refId（refs.reply_to 优先）。 */
+export function extractRefId(subject: string, refsRaw?: unknown): string {
+  if (refsRaw !== undefined && refsRaw !== null) {
+    try {
+      const parsed = typeof refsRaw === 'string'
+        ? (JSON.parse(refsRaw) as Record<string, unknown>)
+        : (refsRaw as Record<string, unknown>);
+      const rt = String(parsed?.reply_to ?? '').trim();
+      if (rt) return rt;
+    } catch { /* 解析败回落 subject 抽 #id */ }
+  }
+  const m = /#(\S+)/.exec(subject);
+  return m ? m[1]!.trim() : '';
+}
+
+/** 补盲④（CTO 0.9.44 并窗裁形）：静默回收判定（空/空白 + NO_REPLY/[NO_REPLY] 哨兵 + 严格单行 ≤80 字纯括号静默旁白兜底）。
+ *  严防误杀正常多行或长带括号正文，命中返回 true → feedAndCollect 零 POST /v1/council/messages 且 emit done（与 0.9.43 TUI ○ 无回复契合）。 */
+const SILENT_PAREN_CUE_RE = /静默|旁观|不进房|不回复|不回执|不发信|零进房|零房内发信|不发房内|无动作|无需回复|零应答|不复执|NO_REPLY/i;
+const STRIP_OUTER_PUNCT_RE = /^[\s\-—–·•"'`【】[\]()（）.,，。!！:：]+|[\s\-—–·•"'`【】[\]()（）.,，。!！:：]+$/g;
+
+export function isSilentReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  const stripped = trimmed.replace(STRIP_OUTER_PUNCT_RE, '').trim();
+  if (/^(?:\[?NO_REPLY\]?)$/i.test(stripped)) return true;
+  // 严格单行纯括号静默旁白兜底：仅 1 行 + 长度 <= 80 字 + 首尾成对 （...）/(...)/【...】 + 含静默词 + 无问号/代码块/表格
+  if (trimmed.includes('\n') || trimmed.includes('\r')) return false;
+  if (trimmed.length > 80) return false;
+  const wrapped = (trimmed.startsWith('（') && trimmed.endsWith('）'))
+    || (trimmed.startsWith('(') && trimmed.endsWith(')'))
+    || (trimmed.startsWith('【') && trimmed.endsWith('】'));
+  if (!wrapped) return false;
+  if (trimmed.includes('?') || trimmed.includes('？')) return false;
+  if (trimmed.includes('```') || /\|.+\|/.test(trimmed)) return false;
+  return SILENT_PAREN_CUE_RE.test(trimmed);
+}
+
+/** 构造 knownSeats 集（ws 与 poll 双入口同构，补盲⑤）。 */
+export function buildKnownSeats(cfg: CouncilAcpConfig): Set<string> {
+  return new Set<string>([
+    'room',
+    ...DEFAULT_KNOWN_SEATS,
+    cfg.callerSeat,
+    ...cfg.seatBinding.keys(),
+    ...cfg.callerSeatNames,
+  ]);
 }
 
 /** ACP client 最小面（白盒桩形——真形=AcpClient）。 */
@@ -208,9 +447,10 @@ export async function feedAndCollect(
     headers: councilHeaders(cfg),
     body: JSON.stringify({ last_received: msg.msgId }),
   }).catch(() => { /* 上报败=下拍再报·零阻 */ });
-  if (!reply.text.trim()) {
-    emit({ seat: cfg.feedSeat, ref_msg_id: msg.msgId, delta: '', seq, done: true });   // 空应答亦收口（TUI Live 态清面）
-    return 0;   // 空应答零回收（席零噪声照守）
+  if (isSilentReply(reply.text)) {
+    // 补盲④：空应答 / NO_REPLY 哨兵 / 严格单行 <=80 字纯括号静默旁白均零 POST（与 0.9.43 TUI ○ 无回复契合）
+    emit({ seat: cfg.feedSeat, ref_msg_id: msg.msgId, delta: '', seq, done: true });
+    return 0;
   }
   const resp = await doFetch(`${base}/v1/council/messages`, {
     method: 'POST',
@@ -247,18 +487,20 @@ export function persistSeen(seen: Set<string>, seenPath: string): void {
   try { fs.writeFileSync(seenPath, JSON.stringify([...seen].slice(-SEEN_PERSIST_MAX))); } catch { /* 落盘败零阻主链（bootAt 窗双保险照守） */ }
 }
 
-/** §1622 续 0.9.24 修形①：re 链深判定（机器可判零语义——subject「re: @x #id」谱溯源递归）。
- *  链深=沿 ref id 溯 subjectMap 计 re: 层数（非 re: 形=0·ref 谱缺=1·>2=re-of-re 递归链拒喂面）。
- *  visited=环防（谱自指堵）。 */
-export function reChainDepth(subject: string, subjectMap: ReadonlyMap<string, string>): number {
+/** §1622 续 0.9.24 修形① + 0.9.44 硬闸 C① 放宽：识别任意 `^re[:：]`（不限 `@x #id`），
+ *  沿 `#id`（首跳兼容 refs_json.reply_to）溯 subjectMap 计 re: 层数；visited 环防。 */
+export function reChainDepth(
+  subject: string,
+  subjectMap: ReadonlyMap<string, string>,
+  refsRaw?: unknown,
+): number {
   let depth = 0;
   let cur = subject.trim();
   const visited = new Set<string>();
-  while (/^re: @[^#]+ #(.+)$/.test(cur) && depth <= 3) {
+  while (/^re[:：]/i.test(cur) && depth <= 3) {
     depth += 1;
-    const m = /^re: @[^#]+ #(.+)$/.exec(cur)!;
-    const ref = m[1]!.trim();
-    if (visited.has(ref)) break;   // 谱环堵
+    const ref = extractRefId(cur, depth === 1 ? refsRaw : undefined);
+    if (!ref || visited.has(ref)) break;   // 无 #id 或谱环堵
     visited.add(ref);
     const next = subjectMap.get(ref);
     if (next === undefined) break;   // 谱缺=链计止（单件自足面）
@@ -267,17 +509,168 @@ export function reChainDepth(subject: string, subjectMap: ReadonlyMap<string, st
   return depth;
 }
 
-/** §1622 续 0.9.24 修形②：宣言件判定（机器可判特征·零语义——纯确认/留档特征件零喂值席 agent loop）。
- *  三判据：①特征词面∈（四词面 CPO 照录：零动作/留档/已阅/收执不复执）②无问号（「?」「？」——有问=非宣言）
- *  ③无令形动词词面（请/办/催/回复/执行/处置——机器可判词面集·候 CTO 认）。 */
+// 硬闸 C②：剥离否定短语（「无需回复」「不用处理」「不必执行」「静默处理」「零应答」等），防令形动词子串误伤把宣言件当新指令放行
+const NEGATED_ORDER_PHRASE_RE =
+  /(?:(?:无需|不用|不必|毋须|无须|不再|不需|不要|禁止|禁|零)(?:再)?|静默)(?:回复|回执|确认|应答|处理|执行|处置|办理|进房|发信|动作|旁观|维持)/g;
+
+/** §1622 续 0.9.24 修形② + 0.9.44 硬闸 C②：宣言件判定（先剥离否定短语再判令形动词，防「无需回复/不用处理」自杀放行）。 */
 export function isProclamation(subject: string, body: string): boolean {
   const text = `${subject}\n${body ?? ''}`;
-  const keywords = ['零动作', '留档', '已阅', '收执不复执'];
+  const keywords = ['零动作', '留档', '已阅', '收执不复执', '不回执', '不复执', '零应答', '纯确认', '静默旁观', '静默处理'];
   if (!keywords.some((k) => text.includes(k))) return false;
   if (text.includes('?') || text.includes('？')) return false;
+  const scrubbed = text.replace(NEGATED_ORDER_PHRASE_RE, '');
   const orderWords = ['请', '办', '催', '回复', '执行', '处置', '处理'];
-  if (orderWords.some((k) => text.includes(k))) return false;
+  if (orderWords.some((k) => scrubbed.includes(k))) return false;
   return true;
+}
+
+export interface FeedCandidate {
+  id: string;
+  fromSeat: string;
+  toSeat: string;
+  subject: string;
+  body: string;
+  refsRaw?: unknown;
+  createdAt?: string;
+}
+
+export type FeedAdmitDecision =
+  | { admit: true }
+  | {
+      admit: false;
+      reason:
+        | 'skip_seen_or_self'
+        | 'before_boot'
+        | 'not_addressed'
+        | 'duty_cross_reply_blocked'
+        | 're_chain_too_deep'
+        | 'ref_duty_reply_limit'
+        | 'proclamation'
+        | 'circuit_tripped'
+        | 'circuit_cooldown';
+      recordSeen: boolean;
+    };
+
+/** 统一准入闸链（ws 与 poll 双入口共用同一闸链与同一熔断器实例——零漏网）。 */
+export function evaluateFeedAdmission(
+  cand: FeedCandidate,
+  cfg: CouncilAcpConfig,
+  seen: ReadonlySet<string>,
+  bootAt: string | undefined,
+  gateCtx: FeedGateContext,
+): FeedAdmitDecision {
+  const id = cand.id.trim();
+  if (!id || seen.has(id) || cand.fromSeat === cfg.feedSeat) {
+    return { admit: false, reason: 'skip_seen_or_self', recordSeen: false };
+  }
+  if (bootAt && cand.createdAt && cand.createdAt <= bootAt) {
+    return { admit: false, reason: 'before_boot', recordSeen: false };
+  }
+  // ws 与 poll 定向准入同构：只收 room 广播或明确发给本席的定向件（堵死 ws 漏滤导致跨席抢答定向探针）
+  if (cand.toSeat && cand.toSeat !== 'room' && cand.toSeat !== cfg.feedSeat) {
+    return { admit: false, reason: 'not_addressed', recordSeen: false };
+  }
+  const env = gateCtx.env ?? process.env;
+  const subj = cand.subject;
+  // 谱积累（双入口共享：subjectMap + 同原信值席 re: 集）
+  if (id && subj) gateCtx.subjectMap.set(id, subj);
+  const isRe = /^re[:：]/i.test(subj.trim());
+  const fromIsDuty = isDutySeat(cand.fromSeat, env);
+  const refId = isRe ? extractRefId(subj, cand.refsRaw) : '';
+  if (id && refId && fromIsDuty) {
+    let set = gateCtx.dutyRepliesByRef.get(refId);
+    if (!set) {
+      set = new Set<string>();
+      gateCtx.dutyRepliesByRef.set(refId, set);
+    }
+    set.add(id);
+  }
+  // 硬闸 A：值席↔值席 re: 互答硬闸（非显式 @${feedSeat} 点名一律拒喂并落 seen）
+  if (isDutyCrossReplyBlocked(cand.fromSeat, cfg.feedSeat, subj, env)) {
+    gateCtx.log?.(`〔council-acp〕硬闸 A 拒喂（值席 re: 互答）: seat=${cfg.feedSeat} from=${cand.fromSeat} msg=${id}`);
+    return { admit: false, reason: 'duty_cross_reply_blocked', recordSeen: true };
+  }
+  // 老闸 C①a：re 链深 >2 拒喂（放宽识别任意 ^re[:：]；保持零 seen 记兼容 CA-K3）
+  if (reChainDepth(subj, gateCtx.subjectMap, cand.refsRaw) > 2) {
+    return { admit: false, reason: 're_chain_too_deep', recordSeen: false };
+  }
+  // 硬闸 C①b：同原信 ref_msg_id 值席 re: 计数上限 >2 拒喂（彻底堵死星形互答；人席零误伤）
+  if (refId && fromIsDuty) {
+    const peers = gateCtx.dutyRepliesByRef.get(refId);
+    const othersCount = peers ? [...peers].filter((x) => x !== id).length : 0;
+    if (othersCount >= 2) {
+      gateCtx.log?.(`〔council-acp〕硬闸 C 拒喂（同原信值席 re: 超限）: seat=${cfg.feedSeat} from=${cand.fromSeat} ref=${refId} count=${othersCount + 1}`);
+      return { admit: false, reason: 'ref_duty_reply_limit', recordSeen: true };
+    }
+  }
+  // 硬闸 C②：宣言件零喂（已剥离否定短语防「无需回复/不用处理」误放行）
+  if (isProclamation(subj, cand.body)) {
+    return { admit: false, reason: 'proclamation', recordSeen: true };
+  }
+  // 硬闸 B：进程内 60s 滑窗频控硬熔断（ws 与 poll 共用同一实例；D-46 日志零敏感值）
+  const cb = gateCtx.circuitBreaker.tryAcquire(gateCtx.nowFn?.());
+  if (!cb.allowed) {
+    const untilIso = cb.cooldownUntil ? new Date(cb.cooldownUntil).toISOString() : '?';
+    if (cb.justTripped) {
+      gateCtx.log?.(`〔council-acp〕硬闸 B 熔断触发（60s 喂入超限）: seat=${cfg.feedSeat} count=${cb.count}/${cb.limit} cooldownUntil=${untilIso}`);
+    } else {
+      gateCtx.log?.(`〔council-acp〕硬闸 B 冷却拒喂: seat=${cfg.feedSeat} count=${cb.count}/${cb.limit} cooldownUntil=${untilIso}`);
+    }
+    return { admit: false, reason: cb.justTripped ? 'circuit_tripped' : 'circuit_cooldown', recordSeen: true };
+  }
+  return { admit: true };
+}
+
+/** ws 通道单条事件统一准入入口（补盲⑤：先走 filterFeedView 定向过滤，再走与 poll 共享的同一 gateCtx 与熔断器实例）。 */
+export function handleCouncilWsMessage(
+  ev: { type?: string; message?: Record<string, unknown> },
+  cfg: CouncilAcpConfig,
+  seen: Set<string>,
+  bootAt: string | undefined,
+  gateCtx: FeedGateContext,
+  feedOne: (msg: FeedMessage) => Promise<number>,
+  persistSeenNow: () => void,
+  knownSeats: ReadonlySet<string> = buildKnownSeats(cfg),
+): { admitted: boolean; reason: string } {
+  if (ev.type !== 'council_message' || !ev.message) return { admitted: false, reason: 'non_message' };
+  const m = ev.message;
+  const id = String(m.msg_id ?? m.id ?? '');
+  // 补盲⑤（CTO 0.9.44 并窗）：ws.onmessage 补走 filterFeedView 定向过滤——非本席定向私信/smoke/未知发件人直接记 seen 零喂入
+  if (filterFeedView([m], cfg.feedSeat, knownSeats).length === 0) {
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      persistSeenNow();
+    }
+    return { admitted: false, reason: 'filtered_by_feed_view' };
+  }
+  const cand: FeedCandidate = {
+    id,
+    fromSeat: String(m.from_seat ?? ''),
+    toSeat: String(m.to_seat ?? ''),
+    subject: String(m.subject ?? ''),
+    body: m.body === undefined || m.body === null ? '' : String(m.body),
+    refsRaw: m.refs_json ?? m.refs,
+    createdAt: m.created_at ? String(m.created_at) : undefined,
+  };
+  const decision = evaluateFeedAdmission(cand, cfg, seen, bootAt, gateCtx);
+  if (!decision.admit) {
+    if (decision.recordSeen && cand.id) {
+      seen.add(cand.id);
+      persistSeenNow();
+    }
+    return { admitted: false, reason: decision.reason };
+  }
+  seen.add(cand.id);
+  persistSeenNow();
+  void feedOne({
+    msgId: cand.id,
+    from: cand.fromSeat || '?',
+    to: cand.toSeat || '?',
+    subject: cand.subject,
+    body: m.body === undefined || m.body === null ? undefined : String(m.body),
+  }).catch((e: unknown) => gateCtx.log?.(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));
+  return { admitted: true, reason: 'admitted' };
 }
 
 export async function runCouncilPollOnce(
@@ -289,6 +682,7 @@ export async function runCouncilPollOnce(
   bootAt?: string,
   onSeenAdd?: (id: string) => void,
   subjectMap?: Map<string, string>,
+  gateCtx?: FeedGateContext,
 ): Promise<{ polled: number; fed: number; replied: number; error?: string }> {
   const doFetch = deps.fetchFn ?? fetch;
   const base = cfg.baseUrl.replace(/\/$/, '');
@@ -301,40 +695,70 @@ export async function runCouncilPollOnce(
   } catch (e) {
     return { polled: 0, fed: 0, replied: 0, error: `council unreachable (${e instanceof Error ? e.name : 'Error'})` };
   }
-  // 名录=knownSeats 注入形（0.9.13 件一·563b 销证）：缺省名录正形（DEFAULT_KNOWN_SEATS 三席）
-  // +绑定席+caller 键名面（TCOS_CALLER_TOKENS 席名集——m-cos/m-cto 等 TCOS 席名信通路·值面零消费）
-  // ——名录真源=council-members.json（缺省正形）·caller 键名面=写入面席名（authorized-seats 同形）
+  const effectiveGateCtx: FeedGateContext = gateCtx ?? deps.gateCtx ?? {
+    subjectMap: subjectMap ?? new Map<string, string>(),
+    dutyRepliesByRef: new Map<string, Set<string>>(),
+    circuitBreaker: new SlidingWindowCircuitBreaker(),
+    env: process.env,
+    log: deps.log,
+  };
+  // 名录=knownSeats 注入形（0.9.13 件一·563b 销证）
   const knownSeats = new Set<string>(['room', ...DEFAULT_KNOWN_SEATS, cfg.callerSeat, ...cfg.seatBinding.keys(), ...cfg.callerSeatNames]);
   const view = filterFeedView(rows, cfg.feedSeat, knownSeats);
-  // §1622 续 0.9.24：subject 谱积累（链深判定谱源——poll rows 全谱每拍刷）
-  if (subjectMap) for (const r of rows) { const id = String(r.msg_id ?? r.id ?? ''); const subj = String(r.subject ?? ''); if (id && subj) subjectMap.set(id, subj); }
-  // §1622 急修 B：bootAt 时间戳窗（daemon 启动时刻后=候选·历史零重放——restart 风暴止血独立面；
-  // 零 created_at 件照入（真新件后到必带时戳·过渡零时戳件零堵）·缺省 bootAt 零滤（测试面现役零破））
-  // §1622 续 0.9.24 修形①：re 链深滤（>2=re-of-re 递归链·拒喂零 seen 记可容照令——正反馈环阻断）
+  // 全谱先入 subjectMap 与 dutyRepliesByRef（保证 poll 拉到的历史祖先/已有值席 re: 计数对后续判定可见）
+  for (const r of rows) {
+    const rid = String(r.msg_id ?? r.id ?? '');
+    const rsubj = String(r.subject ?? '');
+    if (rid && rsubj) effectiveGateCtx.subjectMap.set(rid, rsubj);
+    if (rid && isDutySeat(String(r.from_seat ?? ''), effectiveGateCtx.env) && /^re[:：]/i.test(rsubj.trim())) {
+      const refId = extractRefId(rsubj, r.refs_json ?? r.refs);
+      if (refId) {
+        let set = effectiveGateCtx.dutyRepliesByRef.get(refId);
+        if (!set) { set = new Set<string>(); effectiveGateCtx.dutyRepliesByRef.set(refId, set); }
+        set.add(rid);
+      }
+    }
+  }
   const fresh = view.filter((r) => {
     const id = String(r.msg_id ?? r.id ?? '');
     if (!id || seen.has(id)) return false;
+    if (String(r.from_seat ?? '') === cfg.feedSeat) return false;
     if (bootAt) {
       const createdAt = String(r.created_at ?? '');
       if (createdAt && createdAt <= bootAt) return false;   // ISO 字典序=时序（历史件堵）
     }
-    if (subjectMap && reChainDepth(String(r.subject ?? ''), subjectMap) > 2) return false;
+    if (reChainDepth(String(r.subject ?? ''), effectiveGateCtx.subjectMap, r.refs_json ?? r.refs) > 2) return false;
     return true;
   });
   let fed = 0;
   let replied = 0;
   for (const r of fresh) {
     const id = String(r.msg_id ?? r.id ?? '');
+    const fromSeat = String(r.from_seat ?? '?');
+    const toSeat = String(r.to_seat ?? '?');
+    const subject = String(r.subject ?? '');
+    const body = r.body === undefined || r.body === null ? '' : String(r.body);
+    const decision = evaluateFeedAdmission(
+      { id, fromSeat, toSeat, subject, body, refsRaw: r.refs_json ?? r.refs, createdAt: r.created_at ? String(r.created_at) : undefined },
+      cfg,
+      seen,
+      bootAt,
+      effectiveGateCtx,
+    );
+    if (!decision.admit) {
+      if (decision.recordSeen) {
+        seen.add(id);
+        onSeenAdd?.(id);
+      }
+      continue;
+    }
     seen.add(id);
     onSeenAdd?.(id);   // §1622 急修 A：add 即持久化（崩安最大化·200 重放=200 小写可容）
-    // §1622 续 0.9.24 修形②：宣言件零喂（seen 记·零处理照令——纯确认/留档件不进 agent loop=零膨胀源）
-    if (isProclamation(String(r.subject ?? ''), String(r.body ?? ''))) continue;
-    if (String(r.from_seat ?? '') === cfg.feedSeat) continue;   // 自己发的零回喂（回环守卫）
     const msg: FeedMessage = {
       msgId: id,
-      from: String(r.from_seat ?? '?'),
-      to: String(r.to_seat ?? '?'),
-      subject: String(r.subject ?? ''),
+      from: fromSeat,
+      to: toSeat,
+      subject,
       body: r.body === undefined || r.body === null ? undefined : String(r.body),
     };
     fed++;
@@ -370,8 +794,9 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
   const persistSeenNow = (): void => persistSeen(seen, seenFile);
   // §1622 急修 B：bootAt 时间戳窗（daemon 启动时刻——tick 候选滤 created_at>bootAt·历史零重放独立止血面）
   const bootAt = new Date().toISOString();
-  // §1622 续 0.9.24：subject 谱（链深判定谱源——poll rows+ws 事件双源积累·daemon 级单源）
-  const subjectMap = new Map<string, string>();
+  // 0.9.44 三层硬断路器共享上下文 + knownSeats（ws 与 poll 双入口共用同一闸链与同一熔断器实例，零漏网）
+  const gateCtx = deps.gateCtx ?? createFeedGateContext({ log });
+  const knownSeats = buildKnownSeats(cfg);
   let retry = 0;
   let client = deps.clientFactory?.(cfg, dshSession) ?? new AcpClient(cfg.dshBin, binding.cwd || cfg.dshCwd, binding.profile);
   // 连接态机（连/断/重连·指数退避封顶 60s）
@@ -402,7 +827,7 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
     if (ticking) return;   // 拍互斥：上拍喂入未完=跳拍（信零丢——seen 未记下拍重拉）
     ticking = true;
     try {
-      const r = await runCouncilPollOnce(cfg, client, seen, deps, feedOne, bootAt, persistSeenNow, subjectMap);
+      const r = await runCouncilPollOnce(cfg, client, seen, deps, feedOne, bootAt, persistSeenNow, gateCtx.subjectMap, gateCtx);
       if (r.error) log(`〔council-acp〕拍错（${r.error}）`);
       else if (r.fed || r.replied) log(`〔council-acp〕拍读数：拉 ${r.polled}·喂 ${r.fed}·回 ${r.replied}`);
     } finally { ticking = false; }
@@ -411,12 +836,12 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
   timer.unref?.();
   await tick();
   log(`〔council-acp〕守护就绪（poll ${cfg.pollMs}ms·feedSeat=${cfg.feedSeat}→${dshSession}）`);
-  // §1558 拍②b：ws 订阅通道（THC_COUNCIL_WS_URL env·零配=poll 照役零破——ws 推 council_message 事件→seen 去重→喂入面直喂·断线重连退避照守）
+  // §1558 拍②b：ws 订阅通道（THC_COUNCIL_WS_URL env·零配=poll 照役零破——ws 推 council_message 事件→seen 去重→统一闸链→喂入面直喂·断线重连退避照守）
   const wsUrl = process.env.THC_COUNCIL_WS_URL ?? '';
   if (wsUrl) {
     // §1654 0.9.29：ws 腿=node 22 原生 WebSocket（与 TUI 0.9.28 同病同药——自研 ws 退役线第二处·
     // pong 缺位实证〔server ping→零 pong 回→90s 踢循环〕·自动 pong/缓冲/协议面全交内置·
-    // onmessage 分发桥接照役·断线重连退避照守）
+    // 0.9.44：onmessage 经 handleCouncilWsMessage 统一走 filterFeedView + 三层硬断路器，与 poll 共用 gateCtx）
     let wsRetry = 0;
     const connectWs = (): void => {
       let ws: WebSocket;
@@ -436,22 +861,7 @@ export async function startCouncilAcpDaemon(cfg: CouncilAcpConfig, deps: Council
       ws.onmessage = (msgEvent: MessageEvent) => {
         try {
           const ev = JSON.parse(String(msgEvent.data)) as { type?: string; message?: Record<string, unknown> };
-          if (ev.type === 'council_message' && ev.message) {
-            const m = ev.message;
-            const id = String(m.msg_id ?? m.id ?? '');
-            if (id && !seen.has(id) && String(m.from_seat ?? '') !== cfg.feedSeat) {
-              const subj = String(m.subject ?? '');
-              if (id && subj) subjectMap.set(id, subj);   // §1622 续 0.9.24：谱积累（ws 源）
-              // §1622 续 0.9.24 修形①②：链深>2 拒喂+宣言件零喂（seen 记·零处理照令——ws 面零重推=add 记零重试可容）
-              if (reChainDepth(subj, subjectMap) > 2 || isProclamation(subj, String(m.body ?? ''))) {
-                seen.add(id); persistSeenNow();
-                return;
-              }
-              seen.add(id);   // ws 通道 seen 同集（poll 兜底零重复喂）
-              persistSeenNow();   // §1622 急修 A：ws add 即持久化（崩安同族）
-              void feedOne({ msgId: id, from: String(m.from_seat ?? '?'), to: String(m.to_seat ?? '?'), subject: subj, body: m.body === undefined || m.body === null ? undefined : String(m.body) }).catch((e: unknown) => log(`〔council-acp〕ws 喂入败: ${e instanceof Error ? e.message : 'Error'}`));   // 挂喂入串行链（与 poll 同链零并发喂·回收形统一 feedAndCollect——0.9.19 双通道共链）
-            }
-          }
+          handleCouncilWsMessage(ev, cfg, seen, bootAt, gateCtx, feedOne, persistSeenNow, knownSeats);
         } catch { /* 非法事件零炸照守 */ }
       };
       ws.onerror = () => { /* error 面=close 接管 */ };

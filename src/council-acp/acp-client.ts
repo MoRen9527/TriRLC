@@ -100,9 +100,11 @@ export class AcpClient {
     // 防 daemon 把单行信拼两遍喂模型·双文源头收口照守）
     const bodyTrim = (msg.body ?? '').trim();
     const subjTrim = (msg.subject ?? '').trim();
-    const text = bodyTrim && bodyTrim === subjTrim
+    const baseText = bodyTrim && bodyTrim === subjTrim
       ? msg.subject
       : [msg.subject, msg.body].filter(Boolean).join('\n');
+    // 0.9.44 补盲④（CTO 紧急并窗裁形）：喂入文本末尾追加静默回收哨兵协议指引，根治模型输出「我静默不进房」括号旁白引爆环病
+    const text = `${baseText}\n\n〔若按防抢答规则决定静默不进房，请仅输出单行 NO_REPLY，勿输出任何括号旁白〕`;
     let acc = '';
     // CTO 裁②（activity 精细节流·2027-01-02）：
     // - tool_call 废同相位吞并改按 toolCallId 去重（连续多工具逐条可见零吞并）
