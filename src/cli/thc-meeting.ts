@@ -264,7 +264,10 @@ export function isTestKind(kind: unknown): boolean {
  *  工⑤（0.9.34·CTO 方向裁）：卡片形升级——结构块前 ● 符号微标（纯视觉符号·色分类型=code dim cyan/
  *  table dim yellow·照 r-ink-tui ToolCallLine ● 族形态；**类型名词面零进用户面**——bug① CEO 实锚回修）
  *  +符号后内容两空格缩进=卡实现；正文段零符号（卡文字主体·● 刷屏防）。
- *  bug④（CEO 实锚）：表格列宽修正=EAW 显示宽算（padEnd 按 length=中文宽差列错位实锚修）。 */
+ *  bug④（CEO 实锚）：表格列宽修正=EAW 显示宽算（padEnd 按 length=中文宽差列错位实锚修）。
+ *  0.9.36 回修（CEO 实窗拍板·CTO 裁）：①● 不孤行——块符号并入块首行行首（`●  表首行`/`●  首行代码`
+ *  ——r-ink-tui ToolCallLine 对标 ● 从不孤行=同行语境形）②卡形分行——renderOne/renderChunkFinal
+ *  `from>` 头行+正文块全缩进两空格（AgentPanel 头行+正文块对标）。 */
 export function renderMarkdownAnsi(content: string): string {
   try {
     const lines = content.split('\n');
@@ -273,25 +276,37 @@ export function renderMarkdownAnsi(content: string): string {
     const tableBuf: string[][] = [];
     const flushTable = (): void => {
       if (!tableBuf.length) return;
-      out.push('  \x1b[2m\x1b[33m●\x1b[39m\x1b[22m');   // 工⑤：表格块符号（纯视觉 ●·dim yellow 色分·bug① 类型名摘除回修）
       const cols = Math.max(...tableBuf.map((r) => r.length));
       const widths: number[] = [];
       for (let c = 0; c < cols; c++) widths.push(Math.max(...tableBuf.map((r) => displayWidth(String(r[c] ?? '')))));
-      for (const row of tableBuf) {
-        out.push('  ' + row.map((cell, c) => {
+      for (let ri = 0; ri < tableBuf.length; ri++) {
+        const row = tableBuf[ri]!;
+        const face = row.map((cell, c) => {
           const s = String(cell ?? '');
           return s + ' '.repeat(Math.max(0, (widths[c] ?? 0) - displayWidth(s)));   // bug④：显示宽 pad（EAW 修正）
-        }).join('  '));
+        }).join('  ');
+        out.push(ri === 0
+          ? `  \x1b[2m\x1b[33m●\x1b[39m\x1b[22m  ${face}`   // 0.9.36：● 并表首行行首（零孤行·dim yellow 色分保留）
+          : `  ${face}`);
       }
       tableBuf.length = 0;
     };
+    let codeFirstLine = true;
     for (const raw of lines) {
       const line = raw;
       if (line.trim().startsWith('```')) {
         flushTable();
-        if (!inCode) out.push('  \x1b[2m\x1b[36m●\x1b[39m\x1b[22m');   // 工⑤：代码块符号（纯视觉 ●·dim cyan·bug① 类型名摘除回修）
         inCode = !inCode;
+        codeFirstLine = true;
         continue;   // 围栏行零出（等宽保形=内容原样）
+      }
+      if (inCode) {
+        // 0.9.36：● 并代码首行行首（零孤行·dim cyan 色分保留·后续行照两空格缩进）
+        out.push(codeFirstLine
+          ? `  \x1b[2m\x1b[36m●\x1b[39m\x1b[22m  ${line}`
+          : '  ' + line);
+        codeFirstLine = false;
+        continue;
       }
       if (inCode) { out.push('  ' + line); continue; }   // 代码块=原样行缩进保形（终端缺省等宽）
       // 表格行（|a|b| 形·分隔行 |---|---| 零出）
@@ -346,18 +361,16 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
     if (subjectRaw.startsWith('re:')) {
       const quoteFace = `${C_DIM}${subjectRaw}${C_RESET}${fresh}`;
       const bodyCard = bodyRaw ? renderMarkdownAnsi(bodyRaw) : '';
-      const bodyLines = bodyCard.split('\n');
-      const bodyFace = bodyLines.length > 1 ? bodyLines[0] + '\n  ' + bodyLines.slice(1).join('\n  ') : bodyLines[0] ?? '';   // 工⑤：卡续行两空格缩进
+      const bodyBlock = bodyCard.split('\n').map((l) => (l === '' ? '' : '  ' + l)).join('\n');   // 0.9.36：头行+正文块全缩进（⑤ AgentPanel 对标）
       const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
-      return `${quoteFace}\n${seatColor(from)}${from}${C_RESET}> ${bodyFace}${meta}`;
+      return `${quoteFace}\n${seatColor(from)}${from}${C_RESET}>\n${bodyBlock}${meta}`;
     }
-    // §1544 三件形（身份> 正文·dim 尾注——0.9.15 照卷零回退）·工⑤：卡续行两空格缩进
+    // §1544 三件形（dim 尾注照守）·0.9.36（⑤ CEO 实窗拍板·CTO 裁）：卡形分行——`from>` 头行+正文块全缩进两空格
     const bodyMd = renderMarkdownAnsi(subjectRaw + (bodyRaw ? '\n' + bodyRaw : ''));
-    const mdLines = bodyMd.split('\n');
-    const head = `${seatColor(from)}${from}${C_RESET}> ${mdLines[0] ?? ''}${fresh}`;
-    const rest = mdLines.length > 1 ? '\n  ' + mdLines.slice(1).join('\n  ') : '';
+    const bodyBlock = bodyMd.split('\n').map((l) => (l === '' ? '' : '  ' + l)).join('\n');
+    const head = `${seatColor(from)}${from}${C_RESET}>${fresh}`;
     const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
-    return `${head}${rest}${meta}`;
+    return `${head}\n${bodyBlock}${meta}`;
   };
   // §1536 正序统一（CPO 定形卷 698b586ae）：wire DESC（最新在前）→视图 **ASC 旧上新下**（与 journal
   // 同构·倒序+混搭形同废）——折叠是空间管理不是顺序例外：段内一律正序
@@ -689,12 +702,12 @@ export function renderChunkLive(state: ChunkStreamState): string {
 /** 定稿形（chunk 终=stopReason 达→身份> 形 append-only 落史——活行零污染照守。
  *  §1660 0.9.31：buffer 过 renderMarkdownAnsi（定稿行渲染——daemon 长回复表格/加粗/代码块
  *  生效面照 BOD 派工锚·普通消息链 renderMessages 面同源零损）。
- *  工⑤：● solid green 前缀（done 态照 ToolCallLine）+卡内容续行两空格缩进。 */
+ *  工⑤：● solid green 前缀（done 态照 ToolCallLine）。
+ *  0.9.36（⑤ CEO 实窗拍板·CTO 裁）：卡形分行——`● from>` 头行+正文块全缩进两空格（renderOne 同构）。 */
 export function renderChunkFinal(state: ChunkStreamState): string {
   const card = renderMarkdownAnsi(state.buffer);
-  const cardLines = card.split('\n');
-  const indented = cardLines.length > 1 ? '\n  ' + cardLines.slice(1).join('\n  ') : '';
-  return `\x1b[32m●\x1b[39m ${seatColor(state.from)}${state.from}${C_RESET}> ${cardLines[0] ?? ''}${indented}`;
+  const bodyBlock = card.split('\n').map((l) => (l === '' ? '' : '  ' + l)).join('\n');
+  return `\x1b[32m●\x1b[39m ${seatColor(state.from)}${state.from}${C_RESET}>\n${bodyBlock}`;
 }
 
 // ── 0.9.31 工①：chunk 定稿行↔正式信双向去重对（refs 结构化对应·零启发式白盒形）──

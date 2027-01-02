@@ -281,7 +281,7 @@ test('MT-J5 join 入会=journal 尾段渲染形（§1458 卡片/摘要混合·DE
   assert.match(r.output, /活跃\/往期分层/);                      // §1476 ③时间分层
   assert.match(r.output, /最近 5 事件/);
   // 消息型=聊天流卡片（§1501 聊天流形·§1504 件三 per-seat 色染·发言人行+正文行 subject 全文面）
-  assert.match(r.output, /\x1b\[\d\dmm-cos\x1b\[0m> 卡片化件/, '§1544 身份> 形（per-seat 色染+正文首行）');
+  assert.match(r.output, /\x1b\[\d\dmm-cos\x1b\[0m>\n  卡片化件/, '§1544 身份> 头行+正文缩进（0.9.36 分行形·per-seat 色染）');
   assert.match(r.output, /\n  \x1b\[2m#CV-9·pending·\d\d:\d\d\x1b\[0m/, 'dim 尾注形（机器账在尾注·零去尾照守）');
   // 非消息型=● 摘要族（推进态绿）
   assert.match(r.output, /● .*已裁 CV-8→approve·\d\d:\d\d/);
@@ -316,7 +316,7 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→PO
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /最高会议 journal/);
   assert.match(r.output, /已发送→m-cos·流转/, '§1426 回执视图化照守');
-  assert.match(r.output, /\x1b\[\d\dmm-cos\x1b\[0m> s/, '§1544 身份> 形尾段（首行人话）');
+  assert.match(r.output, /\x1b\[\d\dmm-cos\x1b\[0m>\n  s/, '§1544 身份> 形尾段（0.9.36 分行形·首行人话缩进）');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
   assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
   assert.match(calls[2]!, /^POST .*\/v1\/council\/messages$/);     // ③发信（继续交互）
@@ -517,7 +517,7 @@ test('MT-SJ2 seatColor 出口形（§1504 件三·renderMessages 发言人行 pe
     { msg_id: 'CV-1', state: 'pending', kind: 'k', from_seat: 'm-cos', to_seat: 'ceo', subject: 's', created_at: new Date().toISOString() },
   ];
   const rendered = renderMessages(rows);
-  assert.ok(rendered.includes(`${seatColor('m-cos')}m-cos\x1b[0m> s`), '发言行 from=per-seat 色染（稳定映射出口·includes 子串形）');
+  assert.ok(rendered.includes(`${seatColor('m-cos')}m-cos\x1b[0m>\n  s`), '发言行 from=per-seat 色染（0.9.36 分行形·稳定映射出口）');
 });
 
 // ── 0.9.12 双行回显修随铸（doc 透传链+回显简裁）──
@@ -636,17 +636,17 @@ test('MD8 代码块卡形：● code 符号行（dim cyan）+内容缩进保形�
   const { renderMarkdownAnsi } = await import('../src/cli/thc-meeting.js');
   const out = renderMarkdownAnsi('```bash\nls -la\n```');
   const lines = out.split('\n');
-  assert.equal(lines.length, 2, '符号行+内容行（围栏行零出）');
+  assert.equal(lines.length, 1, '● 并代码首行（0.9.36 零孤行·围栏行零出）');
   assert.ok(lines[0]!.includes('●') && !lines[0]!.includes('code'), '代码块符号（纯视觉·bug① 类型名零进用户面）');
   assert.ok(lines[0]!.includes('\x1b[36m'), 'cyan 色分保留');
-  assert.equal(lines[1], '  ls -la', '内容缩进保形');
+  assert.ok(lines[0]!.includes('ls -la'), '内容保形（● 同行语境）');
 });
 
 test('MD9 表格卡形：● table 符号行（dim yellow）+列对齐缩进照守', async () => {
   const { renderMarkdownAnsi } = await import('../src/cli/thc-meeting.js');
   const out = renderMarkdownAnsi('| A | B |\n|---|---|\n| 1 | 2 |');
   const lines = out.split('\n');
-  assert.equal(lines.length, 3, '符号行+表头+数据');
+  assert.equal(lines.length, 2, '● 并表首行+数据（0.9.36 零孤行）');
   assert.ok(lines[0]!.includes('●') && !lines[0]!.includes('table') && lines[0]!.includes('\x1b[33m'), '表格符号（纯视觉·yellow 色分·bug① 类型名摘）');
   assert.ok(lines[1]!.startsWith('  '), '内容两空格缩进');
 });
@@ -655,7 +655,8 @@ test('MD10 renderChunkFinal 卡形：● green 前缀+多行卡续行两空格�
   const out = renderChunkFinal({ msgId: 'CV-x', buffer: '首行**加粗**\n| A | B |\n|---|---|\n| 1 | 2 |', from: 'c-duty-cos' });
   assert.ok(/\x1b\[32m●\x1b\[39m /.test(out), '● solid green 前缀（done 态）');
   const lines = out.split('\n');
-  assert.ok(lines[0]!.includes('首行\x1b[1m加粗\x1b[22m'), '首行 bold 照守');
+  assert.ok(lines[0]!.includes('c-duty-cos') && lines[0]!.endsWith('>'), '头行形（0.9.36 分行）');
+  assert.ok(lines[1]!.includes('首行\x1b[1m加粗\x1b[22m') && lines[1]!.startsWith('  '), '首行 bold 照守+全缩进');
   assert.ok(lines.slice(1).every((l) => l === '' || l.startsWith('  ')), '续行两空格缩进（卡形）');
   assert.ok(lines.some((l) => l.includes('●') && l.includes('\x1b[33m')), '块符号在卡内（bug① 纯视觉形）');
 });

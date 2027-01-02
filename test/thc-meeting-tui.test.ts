@@ -22,8 +22,8 @@ test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读�
   ];
   const all = renderMessages(rows);
   // §1544 三件形：身份> 行（首行人话·零 ● 零 re:）+dim 尾注（#id·state·HH:MM 机器账）
-  assert.ok(all.includes(`${seatColor('ceo')}ceo\x1b[0m> 派工`), '发言行=身份> 正文形（per-seat 色染+零 ● 零 re: 头行·§1544 件③）');
-  assert.ok(all.includes(`${seatColor('m-cos')}m-cos\x1b[0m> 急件`), '身份> 形照守');
+  assert.ok(all.includes(`${seatColor('ceo')}ceo\x1b[0m>\n  派工`), '发言行=身份> 头行+正文缩进（0.9.36 卡形分行·per-seat 色染·零 ● 零 re: 头行照守）');
+  assert.ok(all.includes(`${seatColor('m-cos')}m-cos\x1b[0m>\n  急件`), '身份> 形照守（0.9.36 分行形）');
   assert.ok(!all.includes('[新]'), '零 seen 调用零 [新] 标注');
   assert.ok(!all.includes('→'), '→to 面零出（头行去形·§1544 件③）');
   assert.ok(!all.includes('\x1b[37m'), '正文零 white 包裹（正常前景·§1544 件②正文亮）');
@@ -33,7 +33,8 @@ test('TT-A1 renderMessages 消息流视图（§1501 聊天流形）：空面读�
   const seen = new Set(['m-1']);
   const diffed = renderMessages(rows, seen);
   assert.ok(!diffed.split('\n').some((l) => l.includes('急件') && l.includes('[新]')), '已见 m-1 发言行零 [新]');
-  assert.ok(diffed.split('\n').some((l) => l.includes('派工') && l.includes('[新]')), '新到 m-2 发言行 [新]（正文词判·seatColor 染夹层零字面）');
+  const ls = diffed.split('\n');
+  assert.ok(ls.some((l) => l.includes('ceo') && l.includes('[新]')) && ls.some((l) => l.includes('派工')), '新到 [新] 标注头行+正文行照显（0.9.36 分行形·seatColor 染夹层零字面）');
   assert.match(diffed, /\n  \x1b\[2m#m-2·ruling_done·\d\d:\d\d\x1b\[0m/, 'dim 尾注照显（机器账在尾注）');
 });
 
@@ -43,7 +44,7 @@ test('TT-A1b chat kind 词面摘除+body 续行 dim+信间空行节奏（§1504 
   ];
   const all = renderMessages(rows);
   assert.ok(!all.includes('chat '), 'kind=chat 词面零出（聊天流主体冗余摘除）');
-  assert.ok(all.includes(`${seatColor('ceo')}ceo\x1b[0m> 房聊发言`), 'chat 信发言行照显（身份> 形）');
+  assert.ok(all.includes(`${seatColor('ceo')}ceo\x1b[0m>\n  房聊发言`), 'chat 信发言行照显（身份> 头行+正文缩进·0.9.36 分行形）');
   assert.match(all, /\n  正文续行内容/, 'body 并入正文渲染（markdown 面·§1544 件①·工⑤卡续行两空格缩进）');
   assert.match(all, /\n  \x1b\[2m#m-3·pending·/, 'dim 尾注照守');
   // 信间空行节奏（两活跃信间 \n\n·CC 排版）
@@ -397,17 +398,17 @@ test('TT-M1 markdown 三形（§1544 件①）：加粗 bold/代码块等宽保�
   // 表格：|a|b| 列宽对齐（分隔行零出）·工⑤卡形=● table 符号行+内容缩进
   const tbl = renderMarkdownAnsi('| 名称 | 数量 |\n|---|---|\n| 甲 | 1 |\n| 长名称乙 | 22 |');
   const tblLines = tbl.split('\n');
-  assert.equal(tblLines.length, 4, '表格三行+块符号行（工⑤卡形·分隔行零出·表头照收）');
+  assert.equal(tblLines.length, 3, '表格三行（0.9.36 ● 并表首行·符号行零孤行·分隔行零出·表头照收）');
   assert.ok(tblLines[0]!.includes('●') && !tblLines[0]!.includes('table') && tblLines[0]!.includes('\x1b[33m'), '表格块符号（纯视觉●·dim yellow·bug① 摘类型名）');
-  assert.ok(tblLines[1]!.includes('名称'), '表头行在');
-  assert.ok(tblLines[2]!.indexOf('甲') < tblLines[2]!.indexOf('1'), '列对齐（EAW 显示宽 pad·bug④）');
+  assert.ok(tblLines[0]!.includes('名称'), '表头行在（● 同行语境）');
+  assert.ok(tblLines[1]!.indexOf('甲') < tblLines[1]!.indexOf('1'), '列对齐（EAW 显示宽 pad·bug④）');
   // bug④ 实锚断言（EAW 显示列度量——pad 补显示宽·终端列对齐=真目标非字符串 idx）
   const dispCol = (line: string, ch: string): number => {
     let w = 0;
     for (const c of line.slice(0, line.indexOf(ch))) w += c.codePointAt(0)! > 0xffff || (c >= '\u1100' && c <= '\u9fff') || (c >= '\uac00' && c <= '\ud7af') || (c >= '\u3000' && c <= '\u30ff') ? 2 : 1;
     return w;
   };
-  assert.equal(dispCol(tblLines[2]!, '1'), dispCol(tblLines[3]!, '2'), 'bug④ 实锚：中文列宽修正后两数据行第二列显示列对齐（EAW pad）');
+  assert.equal(dispCol(tblLines[1]!, '1'), dispCol(tblLines[2]!, '2'), 'bug④ 实锚：中文列宽修正后两数据行第二列显示列对齐（EAW pad）');
   // 降级裸文兜底（宁裸文不错排——try/catch 全包裹面·异常输入零炸零错排）
   assert.equal(renderMarkdownAnsi('普通裸文'), '普通裸文', '裸文直通');
   assert.ok(!renderMarkdownAnsi('纯正文一段').includes('●'), '正文段零符号（工⑤取舍=结构块段读·卡文字主体）');
@@ -455,7 +456,8 @@ test('TT-N2 引用行换行+暗色序列（§1550 件③）：re: 行暗→换�
   const all = renderMessages(rows);
   const lines = all.split('\n');
   assert.match(lines[0]!, /\x1b\[2mre: @m-cos #CV-405\x1b\[0m/, '引用行首=暗色（re: 前缀记号自标识照守）');
-  assert.match(lines[1]!, /\x1b\[\d\dm?c-duty-cos\x1b\[0m> 应答正文/, '换行后席> 正文（正常色·与引用行分层）');
+  assert.match(lines[1]!, /\x1b\[\d\dm?c-duty-cos\x1b\[0m>/, '换行后席> 头行（正常色·与引用行分层）');
+  assert.match(lines[2]!, /^  应答正文/, '正文块全缩进（0.9.36 分行形）');
 });
 
 test('TT-N3 两档亮度审计（§1550 总纲）：全件亮度清单零三档——内容亮/非内容暗（GRAY+DIM=暗档）', () => {
@@ -497,7 +499,7 @@ test('TT-W2 chunk 逐显渲染器形（§1558 拍③·行内增长+append-only �
   assert.match(live, /\x1b\[2m● daemon> 收到·这就办/, '活行指示形 dim（工⑤ ● 形）');
   // 定稿=● green+身份> 形 append-only 落史（活行零污染照守）·工⑤：● solid green 前缀+卡缩进
   const final = renderChunkFinal(st);
-  assert.match(final, /\x1b\[32m●\x1b\[39m \x1b\[\d\dm?c-duty-cos\x1b\[0m> 收到·这就办/, '定稿=● green+身份> 形（append-only 落史·活行零污染·工⑤态色分）');
+  assert.match(final, /\x1b\[32m●\x1b\[39m \x1b\[\d\dm?c-duty-cos\x1b\[0m>\n  收到·这就办/, '定稿=● green+身份> 头行+正文缩进（append-only 落史·活行零污染·0.9.36 分行形）');
   // append-only 语义保持断言：定稿后 buffer 面不重排（chunk 序=拼接序零重绘旧行）
   assert.equal(final.includes('收到·这就办'), true, 'chunk 序保持（拼接序零重排）');
 });
