@@ -265,9 +265,11 @@ export function isTestKind(kind: unknown): boolean {
  *  table dim yellow·照 r-ink-tui ToolCallLine ● 族形态；**类型名词面零进用户面**——bug① CEO 实锚回修）
  *  +符号后内容两空格缩进=卡实现；正文段零符号（卡文字主体·● 刷屏防）。
  *  bug④（CEO 实锚）：表格列宽修正=EAW 显示宽算（padEnd 按 length=中文宽差列错位实锚修）。
- *  0.9.36 回修（CEO 实窗拍板·CTO 裁）：①● 不孤行——块符号并入块首行行首（`●  表首行`/`●  首行代码`
- *  ——r-ink-tui ToolCallLine 对标 ● 从不孤行=同行语境形）②卡形分行——renderOne/renderChunkFinal
- *  `from>` 头行+正文块全缩进两空格（AgentPanel 头行+正文块对标）。 */
+ *  0.9.36 回修（CEO 实窗拍板·CTO 裁）：①● 不孤行——块符号并入块首行行首②卡形分行——renderOne/
+ *  renderChunkFinal `from>` 头行+正文块全缩进两空格（AgentPanel 头行+正文块对标）。
+ *  0.9.37 回修（CEO 语义实锚批·● 语义错位）：**消息流 ● 全撤**——● 在 CC/r-ink-tui=工具动作行标记
+ *  （agent loop UI·● Bash(...) 形）非 markdown 块装饰符——聊天消息流无工具循环=● 元素不适用（裁 a）；
+ *  ● 归位=activity 行 tool_use 相位（裁 b·语义实锚形）。缩进卡/EAW 列宽/分行形三项窗①过项照守不回退。 */
 export function renderMarkdownAnsi(content: string): string {
   try {
     const lines = content.split('\n');
@@ -279,33 +281,23 @@ export function renderMarkdownAnsi(content: string): string {
       const cols = Math.max(...tableBuf.map((r) => r.length));
       const widths: number[] = [];
       for (let c = 0; c < cols; c++) widths.push(Math.max(...tableBuf.map((r) => displayWidth(String(r[c] ?? '')))));
-      for (let ri = 0; ri < tableBuf.length; ri++) {
-        const row = tableBuf[ri]!;
-        const face = row.map((cell, c) => {
+      for (const row of tableBuf) {
+        out.push('  ' + row.map((cell, c) => {
           const s = String(cell ?? '');
-          return s + ' '.repeat(Math.max(0, (widths[c] ?? 0) - displayWidth(s)));   // bug④：显示宽 pad（EAW 修正）
-        }).join('  ');
-        out.push(ri === 0
-          ? `  \x1b[2m\x1b[33m●\x1b[39m\x1b[22m  ${face}`   // 0.9.36：● 并表首行行首（零孤行·dim yellow 色分保留）
-          : `  ${face}`);
+          return s + ' '.repeat(Math.max(0, (widths[c] ?? 0) - displayWidth(s)));   // bug④：显示宽 pad（EAW 修正·照守）
+        }).join('  '));
       }
       tableBuf.length = 0;
     };
-    let codeFirstLine = true;
     for (const raw of lines) {
       const line = raw;
       if (line.trim().startsWith('```')) {
         flushTable();
         inCode = !inCode;
-        codeFirstLine = true;
         continue;   // 围栏行零出（等宽保形=内容原样）
       }
       if (inCode) {
-        // 0.9.36：● 并代码首行行首（零孤行·dim cyan 色分保留·后续行照两空格缩进）
-        out.push(codeFirstLine
-          ? `  \x1b[2m\x1b[36m●\x1b[39m\x1b[22m  ${line}`
-          : '  ' + line);
-        codeFirstLine = false;
+        out.push('  ' + line);   // 代码块=原样行缩进保形（0.9.37 ● 撤·缩进照守）
         continue;
       }
       if (inCode) { out.push('  ' + line); continue; }   // 代码块=原样行缩进保形（终端缺省等宽）
@@ -694,20 +686,20 @@ export function chunkStreamAppend(state: ChunkStreamState, delta: string): Chunk
 }
 
 /** 活行指示形（\r 重绘消费面·零入史零落 seen/journal——流式活动指示照守。
- *  工⑤：`·`→`●`（dim·流式中态——照 r-ink-tui ToolCallLine pending 形）。 */
+ *  0.9.37：`·` 回形（chunk 流=回复文本流非工具动作——● 语义不适用·dim 流式指示照守）。 */
 export function renderChunkLive(state: ChunkStreamState): string {
-  return `${C_DIM}● daemon> ${state.buffer}${C_RESET}`;
+  return `${C_DIM}· daemon> ${state.buffer}${C_RESET}`;
 }
 
 /** 定稿形（chunk 终=stopReason 达→身份> 形 append-only 落史——活行零污染照守。
  *  §1660 0.9.31：buffer 过 renderMarkdownAnsi（定稿行渲染——daemon 长回复表格/加粗/代码块
  *  生效面照 BOD 派工锚·普通消息链 renderMessages 面同源零损）。
- *  工⑤：● solid green 前缀（done 态照 ToolCallLine）。
- *  0.9.36（⑤ CEO 实窗拍板·CTO 裁）：卡形分行——`● from>` 头行+正文块全缩进两空格（renderOne 同构）。 */
+ *  0.9.36：卡形分行——`from>` 头行+正文块全缩进两空格（renderOne 同构）。
+ *  0.9.37：● 前缀撤（消息流无工具动作语义·语义实锚回修——分行形照守）。 */
 export function renderChunkFinal(state: ChunkStreamState): string {
   const card = renderMarkdownAnsi(state.buffer);
   const bodyBlock = card.split('\n').map((l) => (l === '' ? '' : '  ' + l)).join('\n');
-  return `\x1b[32m●\x1b[39m ${seatColor(state.from)}${state.from}${C_RESET}>\n${bodyBlock}`;
+  return `${seatColor(state.from)}${state.from}${C_RESET}>\n${bodyBlock}`;
 }
 
 // ── 0.9.31 工①：chunk 定稿行↔正式信双向去重对（refs 结构化对应·零启发式白盒形）──

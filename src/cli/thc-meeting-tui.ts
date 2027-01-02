@@ -370,7 +370,9 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                 if (seat && (phase === 'thinking' || phase === 'tool_use')) {
                   const label = activityLabel(seat, phase, summary);
                   activityLive.set(seat, label);
-                  process.stdout.write(`\r${C_CLEAREOL}${C_GRAY}∴ ${label}${C_RESET}`);   // 工⑤：∴ 活动简述（照 r-ink-tui ThinkingLine 形）
+                  // 0.9.37：相位分符（● 语义归位——thinking=∴ 照 ThinkingLine·tool_use=● 照 ToolCallLine 工具动作行）
+                  const phaseMark = phase === 'tool_use' ? '●' : '∴';
+                  process.stdout.write(`\r${C_CLEAREOL}${C_GRAY}${phaseMark} ${label}${C_RESET}`);
                 }
               } else if (ev.type === 'council_chunk') {
                 // 0.9.19：chunk 流式活行（daemon chunk 事件→活行 \r 重绘打字机质感——零入史零落 seen/journal

@@ -550,7 +550,7 @@ test('MD1 renderChunkFinal 定稿行渲染：加粗→ANSI bold·表格→列对
   assert.ok(!out.includes('**'), 'raw ** 零残余');
   assert.ok(!out.includes('|---|'), '表格分隔行零出');
   assert.ok(!/\|.+\|/.test(out), '表格管道行零残余（列对齐形）');
-  assert.ok(/\x1b\[32m●\x1b\[39m /.test(out) && out.includes('c-duty-cos'), '身份前缀照守（工⑤ ● solid green 前缀形）');
+  assert.ok(out.includes('c-duty-cos') && !out.includes('●'), '身份头行照守（0.9.37 ● 撤·分行形照守）');
 });
 
 test('MD2 renderChunkLive 活行 raw 照守：buffer 原样·** 保留·dim 包裹', () => {
@@ -632,33 +632,32 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 
-test('MD8 代码块卡形：● code 符号行（dim cyan）+内容缩进保形照守', async () => {
+test('MD8 代码块缩进保形（0.9.37 ● 撤·围栏行零出照守）', async () => {
   const { renderMarkdownAnsi } = await import('../src/cli/thc-meeting.js');
   const out = renderMarkdownAnsi('```bash\nls -la\n```');
   const lines = out.split('\n');
-  assert.equal(lines.length, 1, '● 并代码首行（0.9.36 零孤行·围栏行零出）');
-  assert.ok(lines[0]!.includes('●') && !lines[0]!.includes('code'), '代码块符号（纯视觉·bug① 类型名零进用户面）');
-  assert.ok(lines[0]!.includes('\x1b[36m'), 'cyan 色分保留');
-  assert.ok(lines[0]!.includes('ls -la'), '内容保形（● 同行语境）');
+  assert.equal(lines.length, 1, '单内容行（围栏行零出照守）');
+  assert.equal(lines[0], '  ls -la', '内容缩进保形（0.9.37 ● 撤·缩进照守）');
+  assert.ok(!out.includes('●'), '零 ●（语义回修照守）');
 });
 
-test('MD9 表格卡形：● table 符号行（dim yellow）+列对齐缩进照守', async () => {
+test('MD9 表格缩进列对齐（0.9.37 ● 撤·EAW 照守）', async () => {
   const { renderMarkdownAnsi } = await import('../src/cli/thc-meeting.js');
   const out = renderMarkdownAnsi('| A | B |\n|---|---|\n| 1 | 2 |');
   const lines = out.split('\n');
-  assert.equal(lines.length, 2, '● 并表首行+数据（0.9.36 零孤行）');
-  assert.ok(lines[0]!.includes('●') && !lines[0]!.includes('table') && lines[0]!.includes('\x1b[33m'), '表格符号（纯视觉·yellow 色分·bug① 类型名摘）');
-  assert.ok(lines[1]!.startsWith('  '), '内容两空格缩进');
+  assert.equal(lines.length, 2, '表头+数据（分隔行零出照守）');
+  assert.ok(lines[0]!.startsWith('  ') && lines[1]!.startsWith('  '), '两空格缩进照守');
+  assert.ok(!out.includes('●'), '零 ●（语义回修照守）');
 });
 
-test('MD10 renderChunkFinal 卡形：● green 前缀+多行卡续行两空格缩进', () => {
+test('MD10 renderChunkFinal 卡形：头行+正文全缩进（0.9.37 ● 撤照守）', () => {
   const out = renderChunkFinal({ msgId: 'CV-x', buffer: '首行**加粗**\n| A | B |\n|---|---|\n| 1 | 2 |', from: 'c-duty-cos' });
-  assert.ok(/\x1b\[32m●\x1b\[39m /.test(out), '● solid green 前缀（done 态）');
+  assert.ok(!out.includes('●'), '零 ●（0.9.37 语义回修照守）');
   const lines = out.split('\n');
   assert.ok(lines[0]!.includes('c-duty-cos') && lines[0]!.endsWith('>'), '头行形（0.9.36 分行）');
   assert.ok(lines[1]!.includes('首行\x1b[1m加粗\x1b[22m') && lines[1]!.startsWith('  '), '首行 bold 照守+全缩进');
   assert.ok(lines.slice(1).every((l) => l === '' || l.startsWith('  ')), '续行两空格缩进（卡形）');
-  assert.ok(lines.some((l) => l.includes('●') && l.includes('\x1b[33m')), '块符号在卡内（bug① 纯视觉形）');
+  assert.ok(lines.slice(2).every((l) => l === '' || l.startsWith('  ')), '续行全缩进照守（0.9.37 补）');
 });
 
 test('MD11 史行卡缩进（renderMessages 多行 body 续行两空格）+activity ∴ 词面（tui 源级）', async () => {
@@ -668,5 +667,5 @@ test('MD11 史行卡缩进（renderMessages 多行 body 续行两空格）+activ
   assert.match(all, /\n  第二行/, '史行卡续行缩进（工⑤）');
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
-  assert.ok(src.includes('∴ ${label}'), 'activity ∴ 词面（ThinkingLine 对表）');
+  assert.ok(src.includes("phase === 'tool_use' ? '●' : '∴'"), 'activity 相位分符（0.9.37 ● 归位 tool_use=ToolCallLine 语义实锚·∴=thinking 照守）');
 });
