@@ -23,6 +23,13 @@ import { runMeetingAction, mapNaturalToAction, renderMessages, renderNewRows, is
 /** 输入面 prompt（§1501 ③·CC 同构单行 `❯ `——替现役 meeting> 形）。 */
 export const MEETING_PROMPT = '❯ ';
 
+/** 0.9.40 activity `❯` 前缀 bug 修形纯函数（CEO §1756 实窗实锚：`❯ ● c-duty-cos bash`）：
+ *  readline 提示符可见时，任何异步写屏（activity/message/wsStateLine/poll 增量/异步回执）前
+ *  必须先 `\r${C_CLEAREOL}` 清掉当前行残留 `❯ `，再打印内容并在下一行重绘干净 `❯ `。 */
+export function formatPromptClearPrefix(promptVisible: boolean): string {
+  return promptVisible ? `\r${C_CLEAREOL}` : '';
+}
+
 // 视图基元自 thc-meeting 移居（§1426 防环）——re-export 保 tui 面消费路径兼容
 export { renderMessages };
 export type { MessageRow };
@@ -210,6 +217,18 @@ export async function pollMembers(deps: MeetingCliDeps): Promise<PollResult> {
 export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<MeetingCliResult> {
   const pollMs = resolvePollMs();
   const out = (s: string): void => { process.stdout.write(`${s}\n`); };
+  // 0.9.40 activity `❯` 前缀 bug 修形：追踪 readline 提示符是否在当前行可见，所有异步写屏出口经 emitLine
+  // 先清行首 `❯ ` 再打印内容并在下一行重绘干净 `❯ `（preserveCursor=true 保留未提交输入缓冲）。
+  let promptVisible = false;
+  const showPrompt = (): void => { promptVisible = true; rl.prompt(true); };
+  const emitLine = (s: string, reprompt = false): void => {
+    process.stdout.write(`${formatPromptClearPrefix(promptVisible)}${s}\n`);
+    promptVisible = false;
+    if (reprompt) showPrompt();
+  };
+  // 0.9.40 DEM-039 自回显裁 b 形：缓存最新已读游标供 poll 与 ws 两入口共享 selfViewOpts（caller+readCursors）
+  let latestReadCursors: Map<string, string> | undefined;
+  const selfViewOpts = () => ({ caller: deps.fromSeat ?? 'ceo', readCursors: latestReadCursors });
 
   // 合一区消息流面：首绘一次全量（=入会恢复历史面·§1512 尾段区废除）+轮询 append-only 增量
   // （seen diff 新到标注·0.9.10 形照役）·成员视图=在册名录优先（§1458 b 件·推导形降降级态）
@@ -232,10 +251,11 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       pollMembers(deps),
     ]);
     if (rm.exitCode === 0 && rm.rows) {
+      latestReadCursors = new Map(rm.rows.map((m) => [String(m.seat), m.last_received ? String(m.last_received) : '']));
       aliasMap = new Map((rm.rows ?? []).flatMap((m) => (Array.isArray(m.alias) ? (m.alias as string[]).map((a) => [a, String(m.seat)] as const) : [])));
       knownSeats = new Set((rm.rows ?? []).map((m) => String(m.seat)));
       const changes = memberChangeLines(prevSeats, rm.rows);   // 首拍 prevSeats 空=全量「加入」候选——memberInit 拦零报
-      if (memberInit && changes.length) { for (const line of changes) out(`${C_GRAY}${line}${C_RESET}`); rl.prompt(); }   // 0.9.13 件三：追加点 ❯ 重绘（out 覆写 prompt 后零重绘=输入面断流实锚修）
+      if (memberInit && changes.length) { for (const line of changes) emitLine(`${C_GRAY}${line}${C_RESET}`, true); }   // 0.9.13+0.9.40：清 ❯ 后追加并重绘
       prevSeats.clear();                                       // 每拍无条件更新（次拍起 diff=真增量）
       for (const row of rm.rows) prevSeats.add(String(row.seat));
       memberInit = true;
@@ -245,7 +265,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       const flow = pollFlowState(lastPollOk, pollFailCount, true);
       lastPollOk = flow.lastPollOk;
       pollFailCount = flow.failCount;
-      if (flow.announce === 'recovered') { out(`${C_GRAY}〔消息流〕连接已恢复（中断 ${flow.failCount} 拍后自动续）${C_RESET}`); rl.prompt(); }
+      if (flow.announce === 'recovered') { emitLine(`${C_GRAY}〔消息流〕连接已恢复（中断 ${flow.failCount} 拍后自动续）${C_RESET}`, true); }
       // §1426 键修：服务端行主键=msg_id（id=过渡兜底）——防自造键假读数
       const keyOf = (row: MessageRow): string => String(row.msg_id ?? row.id ?? '');
       // §1504 件一+§1506 第四件：群聊语义视图滤（to∈{room,caller} ∧ from∈名录——caller=本席 fromSeat·名录=运行时缓存零硬编码）
@@ -257,13 +277,12 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         const memberView = rm.exitCode === 0 && rm.rows
           ? renderRoster(rm.rows, latestRoomId ? String(latestRoomId.msg_id ?? latestRoomId.id ?? '') : undefined)
           : `${renderMembers(r.rows)}（members 端点降级·${rm.output.slice(0, 60)}）`;
-        // 首绘=历史恢复面零 [新]（§1512 seen 全局单集）·§1550 视角 opts（caller+readCursors 定向收敛）
-        const viewOpts = { caller: deps.fromSeat ?? 'ceo', readCursors: rm.rows ? new Map(rm.rows.map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined };
-        out(`${C_GRAY}〔消息流〕${connectionLabel(tuiWsState, pollMs, tuiWsRetryCount)}·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, undefined, undefined, viewOpts)}\n${memberView}`);
+        // 首绘=历史恢复面零 [新]（§1512 seen 全局单集）·§1550 视角 opts+0.9.40 自回显 b 形（caller+readCursors）
+        out(`${C_GRAY}〔消息流〕${connectionLabel(tuiWsState, pollMs, tuiWsRetryCount)}·/list 刷新·/quit 退出${C_RESET}\n${renderMessages(viewRows, undefined, undefined, selfViewOpts())}\n${memberView}`);
       } else {
-        // 0.9.31 工①：增量拍同过定稿对滤（ws 断链降级 poll 窗零双行照守——finalByRef/seenFinalByRef 两入口共用）
-        const increment = renderNewRows(partitionFinalRows(viewRows, seen, finalByRef, seenFinalByRef), seen, undefined, { caller: deps.fromSeat ?? 'ceo', readCursors: new Set(rm.rows ?? []).size ? new Map((rm.rows ?? []).map((m) => [String(m.seat), m.last_received ? String(m.last_received) : ''])) : undefined });
-        if (increment) { out(increment); rl.prompt(); }   // 0.9.13 件三：追加点 ❯ 重绘（输入面不断流·CEO 复测锚）
+        // 0.9.31 工①+0.9.40：增量拍同过定稿对滤+自回显 b 形（caller 同构）
+        const increment = renderNewRows(partitionFinalRows(viewRows, seen, finalByRef, seenFinalByRef), seen, undefined, selfViewOpts());
+        if (increment) { emitLine(increment, true); }   // 0.9.13+0.9.40：清 ❯ 后追加重绘
         capRefMap(seenFinalByRef, FINAL_REF_CAP);
       }
       for (const row of viewRows) { const k = keyOf(row); if (k) seen.add(k); }
@@ -273,8 +292,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
       const flow = pollFlowState(lastPollOk, pollFailCount, false);
       lastPollOk = flow.lastPollOk;
       pollFailCount = flow.failCount;
-      if (flow.announce === 'first-fail') out(`〔消息流〕轮询失败（exit ${r.exitCode}）·${r.output.slice(0, 120)}`);
-      else if (flow.announce === 'throttled') out(`${C_GRAY}〔消息流〕已失败 ${flow.failCount} 拍（恢复后自动续·零逐拍刷屏）${C_RESET}`);
+      if (flow.announce === 'first-fail') emitLine(`〔消息流〕轮询失败（exit ${r.exitCode}）·${r.output.slice(0, 120)}`);
+      else if (flow.announce === 'throttled') emitLine(`${C_GRAY}〔消息流〕已失败 ${flow.failCount} 拍（恢复后自动续·零逐拍刷屏）${C_RESET}`);
     }
   };
 
@@ -283,33 +302,36 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
   timer.unref();
 
   rl.on('line', (line) => {
+    promptVisible = false;   // 用户回车后 readline 已换行，光标位于新行行首
     const t = line.trim();
     if (t === '/quit' || t === '/q') { rl.close(); return; }
-    if (t === '/list') { void draw().then(() => rl.prompt()); return; }
+    if (t === '/list') { void draw().then(() => showPrompt()); return; }
     const slash = handleSlashCommand(t);   // §1501 ④：治理斜杠占位拦（不进广播流）
-    if (slash) { out(`${C_GRAY}${slash}${C_RESET}`); rl.prompt(); return; }
-    if (!t) { rl.prompt(); return; }
+    if (slash) { out(`${C_GRAY}${slash}${C_RESET}`); showPrompt(); return; }
+    if (!t) { showPrompt(); return; }
     const m = mapNaturalToAction(t, aliasMap, knownSeats);   // §1489 三态（@alias 单发/裸词 room 广播/未知名教名册·运行时缓存零硬编码）
     if (!m.ok) out(`〔拒〕${m.reason}`);
     else {
       void runMeetingAction(m.action, deps).then((r) => {
-        // §1550 件②：已发送行=状态类暗色（系统回执=机器记账非正文·§1544 件②准则套用零新增语义）
-        const isReceipt = r.output.startsWith('已发送') || r.output.startsWith('已裁') || r.output.startsWith('流转');
-        out(isReceipt ? `${C_GRAY}${r.output}${C_RESET}` : r.output);
-        // §1508：发送成功后 msg_id 预 seen——下拍 poll 零流内追加（回显即显形·旧屏零重绘）
+        // §1550 件②+0.9.40 DEM-039 b 形：单行回执（✓ 已发送→…·<40列预览>）暗色输出，先清行首 ❯ 再重绘
+        const isReceipt = r.output.startsWith('✓ 已发送') || r.output.startsWith('已发送') || r.output.startsWith('已裁') || r.output.startsWith('流转');
+        const alreadyStyled = r.output.startsWith(C_DIM) || r.output.startsWith(C_GRAY);
+        emitLine(isReceipt && !alreadyStyled ? `${C_GRAY}${r.output}${C_RESET}` : r.output, true);
+        // §1508：发送成功后 msg_id 预 seen——下拍 poll/ws 零流内追加（回执即显形·旧屏零重绘）
         const mid = r.exitCode === 0 && m.action.action === 'send' ? (r.doc?.message as MessageRow | undefined)?.msg_id : undefined;
         if (mid) seen.add(String(mid));
       });
     }
-    rl.prompt();
+    showPrompt();
   });
   rl.on('close', () => {
+    promptVisible = false;
     clearInterval(timer);
     out('── 会议退出（journal 留痕·离线补投=重连读史即补投·§1408 ws 两态二期）──');
   });
 
   await draw();
-  rl.prompt();
+  showPrompt();
   // §1558 拍③：TUI ws 订阅通道（§1606 件②缺省语义翻转：零配=缺省 ws://127.0.0.1:8708 主链·
   // 显式空串=强制 poll·显式 URL=恒覆盖——握手失败/断线→poll 兜底指数退避照守零破零硬编码同族——
   // ws 推 council_message 事件→增量管道直喂（seen 同集去重·renderNewRows 形照守·append-only 语义保持）
@@ -328,7 +350,7 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
     let lastErrCode = '';    // §1617 件二：腿态分报（error code 记忆→close 分报——原生面 errno 零出候选如实注）
     let prevWasRefused = false;   // 断线腿态记忆（恢复对称行消费·件二四文案）
     tuiWsState = 'reconnecting';   // §1606 件①：连接中归重试族（首绘后态转换行补示真态）
-    const wsStateLine = (s: string): void => { out(`${C_GRAY}${s}${C_RESET}`); rl.prompt(); };
+    const wsStateLine = (s: string): void => { emitLine(`${C_GRAY}${s}${C_RESET}`, true); };
     const connectWs = (): void => {
       tuiWsState = 'reconnecting';
       let ws: WebSocket;
@@ -376,8 +398,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                     activityLive.set(seat, label);
                     // 0.9.37：相位分符（● 语义归位——thinking=∴ 照 ThinkingLine·tool_use=● 照 ToolCallLine 工具动作行）
                     const phaseMark = phase === 'tool_use' ? '●' : '∴';
-                    out(`${C_GRAY}${phaseMark} ${label}${C_RESET}`);
-                    rl.prompt();
+                    // 0.9.40：emitLine 先清当前行残留 ❯ 再打印 activity 行并重绘干净 ❯（根治 `❯ ● ...` 前缀 bug）
+                    emitLine(`${C_GRAY}${phaseMark} ${label}${C_RESET}`, true);
                   }
                 }
               } else if (ev.type === 'council_chunk') {
@@ -394,25 +416,28 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                     const acc = chunkLive.get(rid) ?? '';
                     chunkLive.delete(rid);
                     process.stdout.write(`\r${C_CLEAREOL}`);
+                    promptVisible = false;
                     if (acc.trim() && !seenFinalByRef.has(rid)) {
                       const fSeat = cSeat || 'daemon';
-                      out(renderChunkFinal({ msgId: rid, buffer: acc, from: fSeat }));
+                      emitLine(renderChunkFinal({ msgId: rid, buffer: acc, from: fSeat }), true);
                       finalByRef.set(rid, fSeat);   // 正式信到达 refs 双对跳渲染（零双行）
                       capRefMap(finalByRef, FINAL_REF_CAP);
+                    } else {
+                      showPrompt();
                     }
-                    rl.prompt();
                   } else {
                     const acc = (chunkLive.get(rid) ?? '') + String(ev.delta ?? '');
                     chunkLive.set(rid, acc);
                     process.stdout.write(`\r${C_CLEAREOL}${renderChunkLive({ msgId: rid, buffer: acc, from: cSeat || 'daemon' })}`);
+                    promptVisible = false;
                   }
                 }
               } else if (ev.type === 'council_message' && ev.message) {
                 const id = String(ev.message.msg_id ?? ev.message.id ?? '');
                 if (id && !seen.has(id)) {
-                  // 0.9.31 工①：定稿对滤（finalByRef 命中跳渲染零双行·透传行 ref 记 seenFinalByRef 防 done 反向双行）——seen 同集去重·append-only 语义保持（旧行零触·新到行流尾追加）
-                  const increment = renderNewRows(partitionFinalRows([ev.message], seen, finalByRef, seenFinalByRef), seen);
-                  if (increment) { out(increment); rl.prompt(); }
+                  // 0.9.31 工①+0.9.40：定稿对滤+selfViewOpts 透传 caller（ws 推自消息同走单行回执 b 形·他席卡零变）
+                  const increment = renderNewRows(partitionFinalRows([ev.message], seen, finalByRef, seenFinalByRef), seen, undefined, selfViewOpts());
+                  if (increment) { emitLine(increment, true); }
                   capRefMap(seenFinalByRef, FINAL_REF_CAP);
                   seen.add(id);
                 }

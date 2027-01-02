@@ -23,6 +23,41 @@ function displayWidth(s: string): number {
   return w;
 }
 
+/** 按 EAW 显示宽截断单行文本（0.9.40 DEM-039 自回显 b 形预览兜底·CTO 预注①——复用 displayWidth，
+ *  绝不按 .length 截断中文）。宽度 <= maxWidth 原样返回；超出时截断至 <= maxWidth-1 列并追加 '…'
+ *  （保证含省略号总显示宽 <= maxWidth，且绝不劈半宽字符）。 */
+export function truncateDisplayWidth(text: string, maxWidth = 40): string {
+  const clean = text.replace(/\r?\n/g, ' ').trim();
+  if (!clean || maxWidth <= 0) return '';
+  if (displayWidth(clean) <= maxWidth) return clean;
+  const budget = Math.max(0, maxWidth - 1);   // 留 1 列给 '…'
+  let out = '';
+  let used = 0;
+  for (const ch of clean) {
+    const cp = ch.codePointAt(0);
+    const w = cp !== undefined ? eastAsianWidth(cp) : 1;
+    if (used + w > budget) break;
+    out += ch;
+    used += w;
+  }
+  return `${out}…`;
+}
+
+/** 自消息单行回执形（0.9.40 DEM-039 CPO 裁 b 形+预览兜底·ae8ef01d0·CTO 预注③）：
+ *  `✓ 已发送→<toSeat>·#<msgId>·<HH:MM>·<正文首行截断约 40 全角列>`
+ *  合并现「已发送」行与自消息正文卡——正文整段不重显，#id 可查全量，数据面零变；他席卡零变。 */
+export function formatSelfMessageReceipt(row: MessageRow): string {
+  const to = String(row.to_seat ?? 'room');
+  const id = String(row.msg_id ?? row.id ?? '?');
+  const bodyStr = row.body ? String(row.body) : '';
+  const subjStr = row.subject ? String(row.subject) : '';
+  const firstNonEmpty = (s: string): string => s.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
+  const rawFirst = firstNonEmpty(bodyStr) || firstNonEmpty(subjStr);
+  const preview = truncateDisplayWidth(rawFirst, 40);
+  const head = `✓ 已发送→${to}·#${id}·${hhmm(row.created_at)}`;
+  return preview ? `${head}·${preview}` : head;
+}
+
 export interface MeetingSendArgs {
   action: 'send';
   title: string;
@@ -345,6 +380,12 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
       const readFace = toCursor && id <= toCursor ? '已读' : '已发送';
       return `${C_DIM}· ${from}→${to} ${readFace}${C_RESET}`;
     }
+    // 0.9.40 DEM-039 自回显裁 b 形+预览兜底（CPO ae8ef01d0·CTO 预注③）：
+    // 流内自消息（from_seat===caller）合并为单行回执（正文整段不重显·#id 可查全量·重连/刷新/历史回放全同构）；
+    // 数据面零变（wire payload 与库全文不动）；他席卡（from!==caller 或未传 caller）100% 零变化。
+    if (caller && from === caller) {
+      return `${C_DIM}${formatSelfMessageReceipt(r)}${C_RESET}`;
+    }
     // §1550 件③：引用回显行（subject=re: 前缀·daemon 回信形）=状态类——换行分离+暗色
     // （保持 re: 前缀记号自标识·与 §1544 件③信卡自身头行已废两物分清照卷）——
     // 序列=`re: @席 #msg_id`（暗色）→换行→`席> 正文`（正常色）
@@ -602,7 +643,15 @@ async function dispatchAction(action: MeetingAction, deps: MeetingCliDeps): Prom
     });
     if (r.exitCode !== 0) return viewOfFailure(deps, r);
     const m = (r.doc?.message ?? {}) as MessageRow;
-    return viewOf(deps, r, `已发送→${String(m.to_seat ?? action.toSeat)}·${String(m.kind ?? action.type)}·${hhmm(m.created_at)}·#${String(m.msg_id ?? '?')}`);
+    // 0.9.40 DEM-039 自回显裁 b 形+预览兜底：即时回执与 renderMessages/renderNewRows 自消息完全同构；
+    // wire payload（上行 POST /v1/council/messages）100% 零动，严守 0.9.39 body 必填契约与数据面全文落库。
+    const receiptRow: MessageRow = {
+      subject: action.title,
+      to_seat: String(m.to_seat ?? action.toSeat),
+      ...m,
+      body: typeof m.body === 'string' && m.body.trim() ? m.body : bodyText,
+    };
+    return viewOf(deps, r, formatSelfMessageReceipt(receiptRow));
   }
   if (action.action === 'list') {
     const q = new URLSearchParams();

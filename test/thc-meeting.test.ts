@@ -117,7 +117,7 @@ test('MT-H1 收件 mock：POST /v1/council/messages·双头鉴权+body 面+ok→
   const deps: MeetingCliDeps = { fetchFn, baseUrl: 'http://127.0.0.1:8708', token: 'test-token-xxxx', fromSeat: 'ceo' };
   const r = await runMeetingAction({ action: 'send', title: 'T1 手测案', objective: 'CEO cli 交互', type: '流转', toSeat: 'm-cos', tophigh: false }, deps);
   assert.equal(r.exitCode, 0);
-  assert.match(r.output, /已发送→m-cos·流转·\d\d:\d\d·#CV-x/, '§1426 回执=一行卡片视图');
+  assert.match(r.output, /✓ 已发送→m-cos·#CV-x·\d\d:\d\d·CEO cli 交互/, '§1426+0.9.40 DEM-039 b 形：回执=单行带预览（✓ 已发送→to·#id·HH:MM·<40列>）');
   assert.doesNotMatch(r.output, /"state"/, 'debug off（缺省）raw JSON 零进用户面');
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.url, 'http://127.0.0.1:8708/v1/council/messages');
@@ -315,7 +315,7 @@ test('MT-J6 入会+发信组合：尾段先吐+send 照发（log→messages→PO
   );
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /最高会议 journal/);
-  assert.match(r.output, /已发送→m-cos·流转/, '§1426 回执视图化照守');
+  assert.match(r.output, /✓ 已发送→m-cos·#\?·\d\d:\d\d·x/, '§1426+0.9.40 DEM-039 b 形回执视图化照守');
   assert.match(r.output, /\x1b\[\d\dmm-cos\x1b\[0m>\n  s/, '§1544 身份> 形尾段（0.9.36 分行形·首行人话缩进）');
   assert.match(calls[0]!, /^GET .*\/v1\/council\/log$/);           // ①尾段
   assert.match(calls[1]!, /^GET .*\/v1\/council\/messages$/);      // ②方案 Z 二拍（卡片化）
@@ -402,7 +402,7 @@ test('MT-H4 debug 开关（§1426）：缺省 off raw 零进用户面·显式/en
   // 缺省 off：一行卡片零 raw
   const off = await runMeetingAction({ action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' }, mk());
   assert.equal(off.exitCode, 0);
-  assert.match(off.output, /已发送→m-cos·流转·\d\d:\d\d·#CV-d/);
+  assert.match(off.output, /✓ 已发送→m-cos·#CV-d·\d\d:\d\d·x/, '0.9.40 DEM-039 b 形回执单行');
   assert.doesNotMatch(off.output, /raw（debug）/);
   // deps 显式开（恒覆盖）：raw 附
   const on = await runMeetingAction({ action: 'send', title: 'x', type: '流转', toSeat: 'm-cos' }, { ...mk(), debug: true });
@@ -536,7 +536,7 @@ test('MT-SE1 send 回显 doc 承载+简裁形（0.9.12·双行回显根因修）
   assert.equal(mid, 'CV-s1', 'doc 透传链通（TUI 预 seen 取值面·mid 非 undefined）');
   // 回显行简裁（去状态徽记·状态真相=下拍 server 卡片行·append-only 自洽零就地升级）
   assert.ok(!r.output.includes('pending'), '回显行零状态徽记（简裁形）');
-  assert.match(r.output, /已发送→room·chat·\d\d:\d\d·#CV-s1/, '回显单行形（to·kind·HH:MM·#id）');
+  assert.match(r.output, /✓ 已发送→room·#CV-s1·\d\d:\d\d·x/, '回显单行形（0.9.40 DEM-039 b 形·to·#id·HH:MM·<预览>）');
 });
 
 // ── 0.9.31 工①：markdown 渲染修形案族（chunk 定稿行渲染+双向去重对·BOD 派工锚）──
@@ -717,7 +717,7 @@ test('BG4 activity 落屏形：out 落屏+rl.prompt+防重词面（tui 源级·�
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
   assert.ok(src.includes('activityLive.get(seat) !== label'), '同 seat 同 label 防重（相位/摘要变才落屏）');
-  assert.ok(src.includes("out(`${C_GRAY}${phaseMark} ${label}${C_RESET}`)"), 'activity 落屏留痕（out 形·零 \\r 活行）');
+  assert.ok(src.includes("emitLine(`${C_GRAY}${phaseMark} ${label}${C_RESET}`, true)"), 'activity 落屏留痕经 emitLine 清行首 ❯ 后重绘（0.9.40 根治 `❯ ●` 前缀 bug）');
   assert.ok(!src.includes("process.stdout.write(`\\r${C_CLEAREOL}${C_GRAY}${phaseMark} ${label}`)"), '旧 \\r 活行形摘守（0.9.38 落屏形替换）');
   assert.ok(src.includes("phase === 'tool_use' ? '●' : '∴'"), '相位分符照守（0.9.37 形）');
 });
@@ -772,4 +772,156 @@ test('BG6 body===subject 渲染零双文（普通+re: 两分支同构剥重）',
   const out3 = renderMessages(rows3);
   assert.equal((out3.match(/re: @ceo #CV-2/g) ?? []).length, 1, 're: 首行重复剥');
   assert.ok(out3.includes('实际回复正文'), 're: 续行正文照显');
+});
+
+// ── 0.9.40 呈现窗案族（DEM-039 自回显 b 形+预览兜底+activity ❯ 前缀 bug 修形·CPO ae8ef01d0 四判据+CTO 四预注）──
+
+import { truncateDisplayWidth, formatSelfMessageReceipt } from '../src/cli/thc-meeting.js';
+import { formatPromptClearPrefix } from '../src/cli/thc-meeting-tui.js';
+
+test('SR-1 truncateDisplayWidth EAW 40 全角列精准截断（中文按全角列计·绝不按 .length 截断中文）', () => {
+  // 40 ASCII = 40 列不截；41 ASCII → 39 + '…' = 40 列
+  const a40 = 'a'.repeat(40);
+  assert.equal(truncateDisplayWidth(a40, 40), a40, '40 列 ASCII 原样不截');
+  assert.equal(truncateDisplayWidth('a'.repeat(41), 40), 'a'.repeat(39) + '…', '41 ASCII 截为 39+…');
+  // 20 中文 = 40 全角列不截；21 中文 → 19 字(38列) + '…'(1列) = 39 列 <= 40
+  const c20 = '中'.repeat(20);
+  assert.equal(truncateDisplayWidth(c20, 40), c20, '20 汉字=40 全角列原样不截（非 .length=20）');
+  const c21 = '中'.repeat(21);
+  assert.equal(truncateDisplayWidth(c21, 40), '中'.repeat(19) + '…', '21 汉字截为 19 字+…（总宽 39<=40 全角列）');
+  // 中英混排：19 汉字(38列) + 'ab'(2列) = 40 列不截；再加 1 列截到 <= 40 列
+  const mix40 = '中'.repeat(19) + 'ab';
+  assert.equal(truncateDisplayWidth(mix40, 40), mix40, '混排恰 40 列原样不截');
+  const mix42 = '中'.repeat(19) + 'abcd';
+  assert.equal(truncateDisplayWidth(mix42, 40), '中'.repeat(19) + 'a…', '混排超 40 列精准截断（19 中=38 列+a=1 列+…=1 列 → 40 列）');
+  // 多行仅取首行且空边界安全
+  assert.equal(truncateDisplayWidth('首行\n第二行', 40), '首行 第二行');
+  assert.equal(truncateDisplayWidth('', 40), '');
+});
+
+test('SR-2 formatSelfMessageReceipt 单行回执形（✓ 已发送→to·#id·HH:MM·<40列预览>）', () => {
+  const shortRow = formatSelfMessageReceipt({
+    msg_id: 'CV-20270102-abc',
+    to_seat: 'room',
+    subject: '打招呼',
+    body: 'cos在么？给m-cos发消息',
+    created_at: '2027-01-02T10:30:00+08:00',
+  });
+  assert.match(shortRow, /^✓ 已发送→room·#CV-20270102-abc·\d\d:\d\d·cos在么？给m-cos发消息$/, '短文原样预览无省略号');
+  const longBody = '第一行超长指令内容需要被精确截断到四十个全角显示列以内避免刷屏破坏单行回执观感\n第二行机密长正文绝不应该出现在回执里';
+  const longRow = formatSelfMessageReceipt({
+    msg_id: 'CV-long-1',
+    to_seat: 'm-cos',
+    subject: '标题',
+    body: longBody,
+    created_at: '2027-01-02T10:30:00+08:00',
+  });
+  assert.ok(longRow.startsWith('✓ 已发送→m-cos·#CV-long-1·'), '前缀与 #id 锚照守');
+  assert.ok(longRow.endsWith('…'), '超 40 列带省略号');
+  assert.ok(!longRow.includes('第二行机密长正文'), '次行正文绝不进单行回执');
+  assert.ok(!longRow.includes('\n'), '严格单行回执');
+  // 缺 body 兜底 subject
+  const fallback = formatSelfMessageReceipt({ id: 'fb-1', to_seat: 'room', subject: '仅标题信' });
+  assert.match(fallback, /^✓ 已发送→room·#fb-1·(?:\d\d:\d\d|--:--)·仅标题信$/, '缺 body 兜底 subject + 缺时戳照 hhmm 现役形');
+});
+
+test('SR-3 CPO 判据①②③：renderMessages/renderNewRows 自消息单行回执零正文重显+#id 可查+他席卡 100% 零变化', async () => {
+  const { renderMessages, renderNewRows } = await import('../src/cli/thc-meeting.js');
+  const longSelfBody = '请排查八七一三端口进程状态并回执\n第二行详细背景说明不应重显\n第三行补充约束同样不应重显';
+  const rows = [
+    {
+      msg_id: 'CV-other-1',
+      from_seat: 'c-duty-cos',
+      to_seat: 'room',
+      kind: 'chat',
+      subject: '值席汇报',
+      body: '**正常**\n| 项 | 值 |\n|---|---|\n| 状态 | 绿 |',
+      created_at: '2027-01-02T10:29:00+08:00',
+    },
+    {
+      msg_id: 'CV-self-1',
+      from_seat: 'ceo',
+      to_seat: 'room',
+      kind: 'chat',
+      subject: '请排查八七一三端口进程状态并回执',
+      body: longSelfBody,
+      created_at: '2027-01-02T10:30:00+08:00',
+    },
+    {
+      msg_id: 'CV-self-dm',
+      from_seat: 'ceo',
+      to_seat: 'm-cos',
+      kind: '流转',
+      subject: 're: @m-cos #CV-other-1',
+      body: '定向多行自消息正文首行\n定向次行同样不应重显',
+      created_at: '2027-01-02T10:31:00+08:00',
+    },
+  ];
+  // ① 历史回放/重连首绘（renderMessages 带 caller:'ceo'）
+  const full = renderMessages(rows, undefined, undefined, { caller: 'ceo' });
+  assert.equal((full.match(/第二行详细背景说明不应重显/g) ?? []).length, 0, '判据①：自消息多行正文整段零重显（历史回放）');
+  assert.equal((full.match(/第三行补充约束同样不应重显/g) ?? []).length, 0, '判据①：第三行同样零重显');
+  assert.equal((full.match(/定向次行同样不应重显/g) ?? []).length, 0, '判据①：定向/re: 自消息正文同样零重显');
+  assert.ok(full.includes('✓ 已发送→room·#CV-self-1·'), '判据②：自消息回执行含 #id 可查全量');
+  assert.ok(full.includes('✓ 已发送→m-cos·#CV-self-dm·'), '判据②：定向自消息回执行含 #id');
+  assert.equal((full.match(/ceo>\n/g) ?? []).length, 0, '判据①：自消息零 ceo> 正文卡重显');
+  // ③ 他席卡 100% 零变化
+  assert.ok(full.includes('c-duty-cos\x1b[0m>\n  值席汇报'), '判据③：他席头行卡形零变');
+  assert.ok(full.includes('\x1b[1m正常\x1b[22m'), '判据③：他席 markdown 加粗照旧');
+  assert.ok(full.includes('状态') && full.includes('绿'), '判据③：他席表格照旧');
+  // 增量路径（renderNewRows 带 caller:'ceo'）同构单行回执
+  const inc = renderNewRows([rows[1]!], new Set(), undefined, { caller: 'ceo' });
+  assert.ok(inc.includes('✓ 已发送→room·#CV-self-1·'), '增量路径自消息同构单行回执');
+  assert.ok(!inc.includes('第二行详细背景说明不应重显'), '增量路径自消息正文整段零重显');
+});
+
+test('SR-4 CPO 判据④+CTO 预注②：数据面零变值面断言——wire POST 与 doc 含自消息完整全文，用户面仅单行回执', async () => {
+  const { runMeetingAction } = await import('../src/cli/thc-meeting.js');
+  const fullText = '请核查全链路状态并同步结论\n第二行全量数据必须完整落库供导出与溯源查询\n第三行结尾锚点';
+  let capturedWire: Record<string, unknown> = {};
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: unknown }) => {
+    if (String(url).includes('/v1/council/messages') && init?.method === 'POST') {
+      capturedWire = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          message: {
+            msg_id: 'CV-data-full-1',
+            from_seat: 'ceo',
+            to_seat: 'room',
+            kind: 'chat',
+            subject: capturedWire.subject,
+            body: capturedWire.body,
+            state: 'pending',
+            created_at: '2027-01-02T10:35:00+08:00',
+          },
+        }),
+      } as unknown as Response;
+    }
+    throw new Error('unexpected call');
+  }) as unknown as typeof fetch;
+  const r = await runMeetingAction({ action: 'send', title: '请核查全链路状态并同步结论', body: fullText, type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
+  assert.equal(r.exitCode, 0);
+  // 判据④+CTO 预注②：wire payload 100% 完整全文非空（零截断、零动契约）
+  assert.equal(capturedWire.body, fullText, '判据④：POST wire body 含完整多行全文（呈现裁撤≠数据裁撤）');
+  assert.equal(capturedWire.subject, '请核查全链路状态并同步结论');
+  // 返回 doc 同样完整保留全文（供 #id 溯源/数据面抽验）
+  assert.equal((r.doc?.message as Record<string, unknown> | undefined)?.body, fullText, '判据④：doc 数据面完整全文');
+  // 用户面仅单行回执+预览截断+次行零重显
+  assert.match(r.output, /^✓ 已发送→room·#CV-data-full-1·\d\d:\d\d·请核查全链路状态并同步结论$/, '用户面仅单行回执');
+  assert.ok(!r.output.includes('第二行全量数据'), '用户面次行正文零重显');
+});
+
+test('SR-5 activity ❯ 前缀 bug 修形：formatPromptClearPrefix 纯函数+TUI 源级 emitLine/ws selfViewOpts 断言', async () => {
+  const { readFileSync } = await import('node:fs');
+  assert.equal(formatPromptClearPrefix(true), '\r\x1b[K', '提示符可见时必先 \r+C_CLEAREOL 清行首 ❯');
+  assert.equal(formatPromptClearPrefix(false), '', '提示符不可见时零多余清行');
+  const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  assert.ok(src.includes('process.stdout.write(`${formatPromptClearPrefix(promptVisible)}${s}\\n`)'), 'emitLine 先清行首 ❯ 再输出');
+  assert.ok(src.includes('const showPrompt = (): void => { promptVisible = true; rl.prompt(true); };'), 'showPrompt 重绘干净 ❯ 并保留输入缓冲');
+  assert.ok(src.includes('promptVisible = false;   // 用户回车后 readline 已换行'), 'line 事件入口复位 promptVisible');
+  assert.ok(src.includes('emitLine(`${C_GRAY}${phaseMark} ${label}${C_RESET}`, true)'), 'council_activity 走 emitLine 清 ❯ 后落屏');
+  assert.ok(src.includes('selfViewOpts()'), 'ws 与 poll 入口共享 selfViewOpts（caller 同构）');
 });

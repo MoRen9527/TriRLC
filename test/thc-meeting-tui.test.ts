@@ -330,8 +330,8 @@ test('TT-H1 追加点 ❯ 重绘源级断言（0.9.13 件三·draw 增量/变更
   // 源级断言（readline 域白盒弱——照 TT-G2 扫描形）：draw() 两追加点（成员变更行/增量块）后 rl.prompt() 调用在
   const tuiSrc = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
   const drawSeg = tuiSrc.slice(tuiSrc.indexOf('const draw = async'), tuiSrc.indexOf('const rl = createInterface'));
-  assert.ok(/if \(increment\) \{ out\(increment\); rl\.prompt\(\); \}/.test(drawSeg), '增量追加点后 rl.prompt() 重绘（❯ 消失实锚修·输入面不断流）');
-  assert.ok(/for \(const line of changes\) out\(`\$\{C_GRAY\}\$\{line\}\$\{C_RESET\}`\); rl\.prompt\(\); \}/.test(drawSeg), '成员变更追加点后 rl.prompt() 重绘（同形）');
+  assert.ok(/if \(increment\) \{ emitLine\(increment, true\); \}/.test(drawSeg), '增量追加点经 emitLine 清 ❯ 后重绘（0.9.40 activity/prompt 行首清净+输入面不断流）');
+  assert.ok(/for \(const line of changes\) emitLine\(`\$\{C_GRAY\}\$\{line\}\$\{C_RESET\}`, true\);/.test(drawSeg), '成员变更追加点经 emitLine 清 ❯ 后重绘（同形）');
 });
 
 // ── 0.9.14 随铸（§1536 正序统一+§1537 已读 A 形·CPO 两卷 698b586ae/7575dca13 照卷）──
@@ -482,7 +482,7 @@ test('TT-W1 TUI ws 订阅通道判据（§1606 件②随翻：零配=缺省 ws �
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
   assert.ok(src.includes('resolveTuiWsUrl(process.env.THC_TUI_COUNCIL_WS_URL)'), 'ws 通道 env 判据在（翻转正形·零硬编码同族）');
   assert.ok(!src.includes("THC_TUI_COUNCIL_WS_URL ?? ''"), '旧零配回退词面全摘（翻转后判据=resolveTuiWsUrl 纯函数·TT-Xa 四断言承）');
-  assert.ok(src.includes('renderNewRows(partitionFinalRows([ev.message], seen, finalByRef, seenFinalByRef), seen)'), 'ws 推→定稿对滤→增量管道直喂（0.9.31 工①：partitionFinalRows 统一滤形·seen 同集·renderNewRows append-only 语义照守）');
+  assert.ok(src.includes('renderNewRows(partitionFinalRows([ev.message], seen, finalByRef, seenFinalByRef), seen, undefined, selfViewOpts())'), 'ws 推→定稿对滤→增量管道直喂（0.9.31+0.9.40：partitionFinalRows+selfViewOpts 透传 caller·自消息单行回执同构）');
   assert.ok(src.includes('〔连接〕ws 已恢复'), '通道开系统行在（§1617 件一恢复词面族·暗色系统行照守）');
 });
 
