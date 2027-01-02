@@ -104,9 +104,24 @@ export class AcpClient {
       ? msg.subject
       : [msg.subject, msg.body].filter(Boolean).join('\n');
     let acc = '';
-    // §1617 件三（DEM-062）：活动相位转换节流（内建形）——thinking/tool_use 相位变才 emit
-    // （thinking 逐 delta 零逐发=即焚面零打爆·usage/config 面=机制零消费照守）
-    let prevPhase: 'thinking' | 'tool_use' | null = null;
+    // CTO 裁②（activity 精细节流·2027-01-02）：
+    // - tool_call 废同相位吞并改按 toolCallId 去重（连续多工具逐条可见零吞并）
+    // - agent_thought_chunk 累积 thoughtBuf，首句或满 60 字 emit 一次；遇 tool_call 重置缓冲允许下段思考再 emit
+    //   （每轮对话思考总限 MAX_THOUGHT_EMITS_PER_TURN=4 次防极端刷屏）
+    // - tool_call_update 仅 failed 补发（completed 零发射防双行）
+    let thoughtBuf = '';
+    let thoughtEmittedForSeg = false;
+    let thoughtEmitCount = 0;
+    const seenToolCallIds = new Set<string>();
+    const seenFailedToolCallIds = new Set<string>();
+    const emitThought = (raw: string): void => {
+      if (!onActivity || thoughtEmittedForSeg || thoughtEmitCount >= MAX_THOUGHT_EMITS_PER_TURN) return;
+      const summary = summarizeThoughtText(raw, 120);
+      if (!summary) return;
+      thoughtEmittedForSeg = true;
+      thoughtEmitCount += 1;
+      onActivity({ phase: 'thinking', summary });
+    };
     const prev = this.updateHandler;
     this.updateHandler = (params) => {
       const upd = (params.update ?? {}) as Record<string, unknown>;
@@ -117,15 +132,46 @@ export class AcpClient {
         onChunk?.(delta);
       } else if (upd.sessionUpdate === 'agent_thought_chunk') {
         const content = (upd.content ?? {}) as Record<string, unknown>;
-        if (onActivity && prevPhase !== 'thinking') {
-          prevPhase = 'thinking';
-          onActivity({ phase: 'thinking', summary: '思考中' });
+        const delta = String(content.text ?? '');
+        if (delta) {
+          thoughtBuf += delta;
+          const trimmed = thoughtBuf.trim();
+          const hasSentenceEnd = /[。！？.!?\n]/.test(thoughtBuf) && trimmed.length >= 8;
+          const reached60 = trimmed.length >= 60;
+          if (!thoughtEmittedForSeg && (hasSentenceEnd || reached60)) {
+            emitThought(thoughtBuf);
+          }
         }
       } else if (upd.sessionUpdate === 'tool_call') {
-        const title = String(upd.title ?? upd.kind ?? '工具调用').slice(0, 40);
-        if (onActivity && prevPhase !== 'tool_use') {
-          prevPhase = 'tool_use';
-          onActivity({ phase: 'tool_use', summary: title });
+        const toolCallId = String(upd.toolCallId ?? upd.id ?? '');
+        const title = String(upd.title ?? '');
+        const kind = String(upd.kind ?? '');
+        const rawInputKey = typeof upd.rawInput === 'string' ? upd.rawInput : JSON.stringify(upd.rawInput ?? '');
+        const dedupKey = toolCallId || `${title}:${kind}:${rawInputKey}`;
+        if (onActivity && !seenToolCallIds.has(dedupKey)) {
+          seenToolCallIds.add(dedupKey);
+          // 本段短思考（未满 60 字且无句号）在进入工具前 flush 一次防丢失，再重置思考缓冲供下段思考继续 emit
+          if (!thoughtEmittedForSeg && thoughtBuf.trim()) {
+            emitThought(thoughtBuf);
+          }
+          thoughtBuf = '';
+          thoughtEmittedForSeg = false;
+          onActivity({ phase: 'tool_use', summary: summarizeToolCall(title, kind, upd.rawInput) });
+        }
+      } else if (upd.sessionUpdate === 'tool_call_update') {
+        const status = String(upd.status ?? '');
+        if (onActivity && (status === 'failed' || upd.isError === true)) {
+          const tid = String(upd.toolCallId ?? upd.id ?? '');
+          const fKey = tid || String(upd.title ?? 'tool');
+          if (!seenFailedToolCallIds.has(fKey)) {
+            seenFailedToolCallIds.add(fKey);
+            const dispName = formatToolDisplayName(String(upd.title ?? ''), String(upd.kind ?? ''));
+            const errDetail = extractToolFailureText(upd);
+            const safeErr = errDetail ? redactSensitiveText(errDetail) : '';
+            const clippedErr = safeErr.length > 80 ? `${safeErr.slice(0, 79)}…` : safeErr;
+            const summary = clippedErr ? `${dispName} 失败: ${clippedErr}` : `${dispName} 失败`;
+            onActivity({ phase: 'tool_use', summary: redactSensitiveText(summary) });
+          }
         }
       }   // usage/config 面=机制零消费（§1530 席零噪声照守）
     };
@@ -217,6 +263,169 @@ export interface SeatBinding {
   cwd: string;
   session: string;
 }
+
+// ── activity 思考/工具内容全链提取 + D-46 脱敏硬门（CTO 三点裁 APPROVE 2027-01-02）──
+// 实锚：TCOS 现役 dsh 0.3.0-rc.4 已完整下发 agent_thought_chunk.content.text 与 tool_call.rawInput
+// （36 会话实测 958 条 tool/call：bash 876 / read 34 / grep 15 / list_agents 13 / job_* 13 / glob 7）。
+// 原实现硬编码 '思考中' + 扔掉 rawInput + prevPhase 同相位吞并后续工具调用——本段一次根治。
+
+const SENSITIVE_KEY_PATTERN = [
+  'x-tos-caller-token',
+  'x-internal-token',
+  'x-os-admin-token',
+  'x-daemon-token',
+  'x-api-key',
+  'proxy-authorization',
+  'authorization',
+  'set-cookie',
+  'cookie',
+  'access[_-]?token',
+  'refresh[_-]?token',
+  'auth[_-]?token',
+  'api[_-]?key',
+  'apikey',
+  'client[_-]?secret',
+  'password',
+  'passwd',
+  'pwd',
+  'secret',
+  'token',
+].join('|');
+
+const QUOTED_KV_RE = new RegExp(
+  `(["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\2)[^\\\\])*\\2`,
+  'gi',
+);
+// 未加引号键值对：排除已脱敏的 [REDACTED]，并在 authorization/敏感头后一并吞掉可选 Bearer/Basic 方案词
+const UNQUOTED_KV_RE = new RegExp(
+  `((?:^|[\\s{,;(&|])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]\\s*)(?!\\[REDACTED\\])(?:(?:Bearer|Basic)\\s+)?[^\\s,;}\\]"'\`)]+`,
+  'gi',
+);
+const CLI_SECRET_FLAG_RE =
+  /(--(?:token|access-token|refresh-token|auth-token|password|passwd|secret|client-secret|api-key|apikey|auth)(?:\s+|=))(?!\[REDACTED\])(?:"[^"]*"|'[^']*'|[^\s;|&"'`]+)/gi;
+const AUTH_SCHEME_RE = /\b(Bearer|Basic)\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{4,}/gi;
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED\]@)[^\s/@"'`]+@/gi;
+const KNOWN_SECRET_PREFIX_RE = /\b(?:sk-[A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9_]{6,}|glpat-[A-Za-z0-9_-]{6,}|xox[baprs]-[A-Za-z0-9-]{6,})\b/g;
+
+/** D-46 一票否决硬门：对输出文本先做全族敏感值脱敏（宁过掩不放过，必须先脱敏再截断防半截漏掩）。 */
+export function redactSensitiveText(input: string): string {
+  if (!input) return '';
+  let out = input;
+  // ① URL userinfo（scheme://user:pass@host → scheme://[REDACTED]@host）
+  out = out.replace(URL_USERINFO_RE, '$1[REDACTED]@');
+  // ② 带引号敏感键值（含空格密码、-H "Authorization: Bearer ..." 整段干净替成 "[REDACTED]"）
+  out = out.replace(QUOTED_KV_RE, '$1$2[REDACTED]$2');
+  // ③ 无引号敏感键值（含 Authorization: Bearer xxx / token=xxx / x-tos-caller-token: xxx）
+  out = out.replace(UNQUOTED_KV_RE, '$1[REDACTED]');
+  // ④ CLI 旗标 --token xxx / --password=xxx / --secret xxx / --api-key=xxx
+  out = out.replace(CLI_SECRET_FLAG_RE, '$1[REDACTED]');
+  // ⑤ 孤立 Bearer/Basic 认证串
+  out = out.replace(AUTH_SCHEME_RE, '$1 [REDACTED]');
+  // ⑥ 孤立令牌前缀（sk- / ghp_ / gho_ / glpat- / xoxb- 等）
+  out = out.replace(KNOWN_SECRET_PREFIX_RE, '[REDACTED]');
+  return out;
+}
+
+/** 思考过程摘要（对标 ThinkingLine·先 D-46 脱敏再压空白截 120 字，防半截泄漏）。 */
+export function summarizeThoughtText(text: string, maxLen = 120): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  const safe = redactSensitiveText(normalized).trim();
+  if (!safe) return '';
+  return safe.length > maxLen ? `${safe.slice(0, Math.max(1, maxLen - 1))}…` : safe;
+}
+
+const TOOL_DISPLAY_NAME: Record<string, string> = {
+  bash: 'Bash',
+  shell: 'Bash',
+  read: 'Read',
+  write: 'Write',
+  edit: 'Edit',
+  grep: 'Grep',
+  glob: 'Glob',
+};
+
+function formatToolDisplayName(title: string, kind: string): string {
+  const raw = (title || kind || '工具调用').trim();
+  const mapped = TOOL_DISPLAY_NAME[raw.toLowerCase()];
+  return mapped ?? (raw || '工具调用');
+}
+
+function compactSingleLine(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function extractToolArgSummary(displayName: string, rawTitle: string, rawInput: unknown): string {
+  if (rawInput === undefined || rawInput === null) return '';
+  let obj: unknown = rawInput;
+  if (typeof obj === 'string') {
+    const trimmed = obj.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try { obj = JSON.parse(trimmed); } catch { obj = trimmed; }
+    } else {
+      obj = trimmed;
+    }
+  }
+  if (typeof obj === 'string') return compactSingleLine(obj);
+  if (typeof obj !== 'object' || Array.isArray(obj)) return compactSingleLine(String(obj));
+  const rec = obj as Record<string, unknown>;
+  const lower = (rawTitle || displayName).toLowerCase();
+  // 对标 ToolCallLine.extractArg + dsh 0.3.0-rc.4 36 会话实测键形
+  if (lower === 'bash' || lower === 'shell' || lower === 'exec' || lower === 'run_command') {
+    const cmd = rec.command ?? rec.cmd ?? rec.script;
+    if (typeof cmd === 'string' && cmd.trim()) return compactSingleLine(cmd);
+    if (typeof rec.description === 'string' && rec.description.trim()) return compactSingleLine(rec.description);
+  }
+  if (lower === 'read' || lower === 'write' || lower === 'edit') {
+    const fp = rec.file_path ?? rec.path ?? rec.filePath;
+    if (typeof fp === 'string' && fp.trim()) return compactSingleLine(fp);
+  }
+  if (lower === 'grep' || lower === 'glob') {
+    const pat = rec.pattern ?? rec.query ?? rec.glob;
+    const p = rec.path ?? rec.dir;
+    if (typeof pat === 'string' && pat.trim()) {
+      return typeof p === 'string' && p.trim() ? `${compactSingleLine(pat)} @ ${compactSingleLine(p)}` : compactSingleLine(pat);
+    }
+  }
+  const entries = Object.entries(rec).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '');
+  if (entries.length === 0) return '';
+  return entries
+    .slice(0, 2)
+    .map(([k, v]) => `${k}=${compactSingleLine(typeof v === 'string' ? v : JSON.stringify(v))}`)
+    .join(', ');
+}
+
+/** 工具调用摘要（对标 CC/r-ink-tui ToolCallLine：`Bash(cmd)`/`Read(path)` 形；先 D-46 脱敏再截断防漏掩）。 */
+export function summarizeToolCall(title: string, kind = '', rawInput?: unknown, maxArgLen = 90): string {
+  const displayName = formatToolDisplayName(title, kind);
+  const rawArg = extractToolArgSummary(displayName, title || kind, rawInput);
+  if (!rawArg) return redactSensitiveText(displayName);
+  // 关键顺序：先全量脱敏，再按 maxArgLen 截断（防止截断破坏敏感键值对结构导致前缀泄漏）
+  const safeArg = redactSensitiveText(rawArg).trim();
+  if (!safeArg) return redactSensitiveText(displayName);
+  const clipped = safeArg.length > maxArgLen ? `${safeArg.slice(0, Math.max(1, maxArgLen - 1))}…` : safeArg;
+  return redactSensitiveText(`${displayName}(${clipped})`);
+}
+
+function extractToolFailureText(upd: Record<string, unknown>): string {
+  const c = upd.content;
+  if (typeof c === 'string' && c.trim()) return compactSingleLine(c);
+  if (c && typeof c === 'object' && !Array.isArray(c)) {
+    const t = (c as Record<string, unknown>).text;
+    if (typeof t === 'string' && t.trim()) return compactSingleLine(t);
+  }
+  if (Array.isArray(c)) {
+    const texts = c
+      .map((item) => (item && typeof item === 'object' ? String((item as Record<string, unknown>).text ?? '') : ''))
+      .filter(Boolean);
+    if (texts.length) return compactSingleLine(texts.join(' '));
+  }
+  if (typeof upd.error === 'string' && upd.error.trim()) return compactSingleLine(upd.error);
+  return '';
+}
+
+const MAX_THOUGHT_EMITS_PER_TURN = 4;
 
 export function parseSeatBinding(env: string | undefined): Map<string, SeatBinding> {
   const m = new Map<string, SeatBinding>();

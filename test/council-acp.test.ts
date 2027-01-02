@@ -6,7 +6,7 @@
 // 兜底三律。守护壳常驻循环=薄档手测（部署毕活体验证）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AcpClient, parseSeatBinding } from '../src/council-acp/acp-client.js';
+import { AcpClient, parseSeatBinding, redactSensitiveText, summarizeThoughtText, summarizeToolCall } from '../src/council-acp/acp-client.js';
 import { filterFeedView, runCouncilPollOnce, resolveCouncilAcpConfig, parseCallerSeatNames, feedAndCollect, createFeedChain, acquireDaemonPidLock, loadSeen, persistSeen, SEEN_PERSIST_MAX, reChainDepth, isProclamation } from '../src/council-acp/daemon.js';
 
 // ── CA-A 连接态机族 ──
@@ -389,20 +389,27 @@ test('CA-I1 feedAndCollect activityPost：相位转换两 emit（thinking/tool_u
   assert.ok(calls.every((c) => !c.url.includes('/v1/council/activity')), 'activityPost 注入=内建 POST 零走（缝面直验）');
 });
 
-test('CA-I2 acp-client 相位转换节流（真 prompt 面·白盒旁路）：thought×2→单 emit·tool_call×2→单 emit', async () => {
+test('CA-I2 acp-client 精细节流（CTO 裁②·真 prompt 面）：同 toolCallId 去重·异 toolCallId 逐条 emit·thought 真实摘要', async () => {
   const c = new AcpClient('dsh', '/tmp/x');
   const acts: { phase: string; summary: string }[] = [];
-  // 白盒旁路（CA 族形·零真 spawn）：state/sessionId 直触→prompt 走通（request 面 wire 行回响应收口）
-  const inner = c as unknown as { state: string; sessionId: string | null };
+  const inner = c as unknown as { state: string; sessionId: string | null; request: (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>> };
   inner.state = 'connected'; inner.sessionId = 's';
+  let resolveReq!: (v: Record<string, unknown>) => void;
+  inner.request = () => new Promise<Record<string, unknown>>((res) => { resolveReq = res; });
   const pr = c.prompt({ msgId: 'm', from: 'ceo', to: 'room', subject: 's', body: 'b' }, undefined, (info) => acts.push(info));
-  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '推理一' } } } }));
-  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '推理二' } } } }));
-  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'session/update', params: { update: { sessionUpdate: 'tool_call', title: '读文件', kind: 'read' } } }));
-  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'session/update', params: { update: { sessionUpdate: 'tool_call', title: '再读', kind: 'read' } } }));
-  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { stopReason: 'end_turn' } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '先查当前目录状态。' } } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '补充思考不应再重复 emit。' } } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'session/update', params: { update: { sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'read', kind: 'read', rawInput: { file_path: '/srv/fleet/package.json' } } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'session/update', params: { update: { sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'read', kind: 'read', rawInput: { file_path: '/srv/fleet/package.json' } } } }));
+  c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'session/update', params: { update: { sessionUpdate: 'tool_call', toolCallId: 'tc-2', title: 'bash', kind: 'other', rawInput: { command: 'ls -la /srv/fleet' } } } }));
+  resolveReq({ stopReason: 'end_turn' });
   const r = await pr;
-
+  assert.equal(r.stopReason, 'end_turn');
+  assert.deepEqual(acts, [
+    { phase: 'thinking', summary: '先查当前目录状态。' },
+    { phase: 'tool_use', summary: 'Read(/srv/fleet/package.json)' },
+    { phase: 'tool_use', summary: 'Bash(ls -la /srv/fleet)' },
+  ], '同段思考只 emit 一次；同 toolCallId 去重；不同 toolCallId 逐条 emit 真实工具命令');
 });
 
 // ── CA-J §1622 红检双修族（A=seen 持久化+B=bootAt 时间戳窗）──
@@ -598,4 +605,139 @@ test('CA-I3 acp-client body===subject 去重（0.9.39 P0 急修·防 daemon 单�
   // ④ body 空→仅 subject
   await c.prompt({ msgId: 'm4', from: 'ceo', to: 'room', subject: '仅标题', body: '' });
   assert.equal(sentTexts[3], '仅标题', '空 body 仅 subject');
+});
+
+// ── activity 跨仓窗白盒案族（CTO 三点裁 APPROVE·D-46 一票否决硬门+提取格式化+精细节流）──
+
+test('AC-1 D-46 一票否决硬门（正向全族脱敏+负向零误伤+先脱敏后截断边界防半截泄漏）', () => {
+  const secrets = [
+    'curl -H "x-tos-caller-token: tok-live-998877" https://39.108.232.105:8708/v1/messages',
+    "curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig' https://api.example.com",
+    'x-internal-token: int-sec-445566',
+    'https://alice:SuperPass99@git.example.com/repo.git',
+    'export API_KEY="sk-proj-abc1234567890xyz" && deploy',
+    'gh auth --token ghp_1234567890abcdef123456',
+    'login --password=MySecretWord888 --secret topsec777',
+    'mysql --api-key key_live_abc999 -u root',
+    'config password: "my secret with spaces" token=tok_val_123',
+    'open sk-ant-api03-abcdef123456 and ghp_ABCDEF1234567890',
+  ];
+  const forbidden = [
+    'tok-live-998877', 'eyJhbGciOiJIUzI1NiJ9', 'int-sec-445566', 'SuperPass99',
+    'sk-proj-abc1234567890xyz', 'ghp_1234567890abcdef123456', 'MySecretWord888',
+    'topsec777', 'key_live_abc999', 'my secret with spaces', 'tok_val_123',
+    'sk-ant-api03-abcdef123456', 'ghp_ABCDEF1234567890',
+  ];
+  for (const sample of secrets) {
+    const out = redactSensitiveText(sample);
+    assert.ok(out.includes('[REDACTED]'), `应脱敏含 [REDACTED]: ${sample}`);
+    for (const f of forbidden) {
+      assert.ok(!out.includes(f), `严禁泄漏敏感值 "${f}" 于输出: ${out}`);
+    }
+  }
+  // URL userinfo 保留 host 可读性
+  assert.equal(redactSensitiveText('https://alice:pw@host.example.com/x'), 'https://[REDACTED]@host.example.com/x');
+  // 负向：正常命令与正常中文思考零误伤
+  const cleanCmd = 'ls -la /srv/fleet/council-acp-tos | head -50';
+  assert.equal(redactSensitiveText(cleanCmd), cleanCmd, '正常命令零误伤');
+  const cleanThought = '检查 TriRLC/src/council-acp/acp-client.ts 第 118 行思考内容提取逻辑。';
+  assert.equal(redactSensitiveText(cleanThought), cleanThought, '正常思考文本零误伤');
+  // 先脱敏后截断边界：秘密跨第 120 字符边界时仍 100% 脱敏不得截出前缀半截
+  const boundaryThought = '这是一段前置思考文本用来把密钥推到第一百一十五个字符附近的位置确保不会在截断线处暴露半截密码信息继续填充到临界点 token=ULTRA_SECRET_CROSSING_120_BOUNDARY_XYZ';
+  const thOut = summarizeThoughtText(boundaryThought, 120);
+  assert.ok(!thOut.includes('ULTRA_SECRET'), '先脱敏后截断：跨 120 边界密钥零半截泄漏');
+  assert.ok(thOut.length <= 120);
+  const boundaryCmd = 'echo ' + 'a'.repeat(75) + ' && curl --token CROSS_BOUNDARY_SECRET_999 https://a.com';
+  const tcOut = summarizeToolCall('bash', 'other', { command: boundaryCmd }, 90);
+  assert.ok(!tcOut.includes('CROSS_BOUNDARY_SECRET'), '工具参数先脱敏后截断：跨 90 边界密钥零半截泄漏');
+});
+
+test('AC-2 summarizeToolCall 对标 ToolCallLine + dsh 0.3.0-rc.4 36 会话实测键形（object 与 JSON string 双形态）', () => {
+  // bash: dsh 实测 keys=[description, command]，支持 object 与 JSON string 双形态
+  assert.equal(
+    summarizeToolCall('bash', 'other', { description: 'List workspace', command: 'ls -la /srv/fleet' }),
+    'Bash(ls -la /srv/fleet)',
+  );
+  assert.equal(
+    summarizeToolCall('bash', 'other', JSON.stringify({ description: 'List', command: 'git status -s' })),
+    'Bash(git status -s)',
+    'JSON 字符串形态 rawInput 同样解析提取 command',
+  );
+  // bash 含密命令必脱敏
+  const masked = summarizeToolCall('bash', 'other', { command: 'curl -H "x-tos-caller-token: tok-999" http://127.0.0.1:8708/healthz' });
+  assert.ok(masked.startsWith('Bash(') && masked.includes('[REDACTED]') && !masked.includes('tok-999'));
+  // read / grep / glob / list_agents / generic
+  assert.equal(summarizeToolCall('read', 'read', { file_path: '/srv/fleet/package.json' }), 'Read(/srv/fleet/package.json)');
+  assert.equal(summarizeToolCall('grep', 'search', { pattern: 'rawInput', path: 'src/' }), 'Grep(rawInput @ src/)');
+  assert.equal(summarizeToolCall('glob', 'search', { pattern: '**/*.ts' }), 'Glob(**/*.ts)');
+  assert.equal(summarizeToolCall('list_agents', 'other', {}), 'list_agents', '空参数对象仅返工具名');
+  assert.equal(summarizeToolCall('job_output', 'other', { job_id: 'j-42', tail: 20 }), 'job_output(job_id=j-42, tail=20)', '通用工具取前 2 键');
+  // 多行脚本压单行 + 超长截断 <= maxArgLen
+  const longMulti = summarizeToolCall('bash', 'other', { command: 'line1\n  line2 ' + 'x'.repeat(120) }, 50);
+  assert.ok(longMulti.startsWith('Bash(line1 line2 ') && longMulti.endsWith('…)') && !longMulti.includes('\n'));
+});
+
+test('AC-3 summarizeThoughtText：压空白+先脱敏再截 120 字+空文本返空', () => {
+  assert.equal(summarizeThoughtText('   \n\t  '), '');
+  assert.equal(summarizeThoughtText('第一行思考\n\n  第二行继续'), '第一行思考 第二行继续');
+  const longText = '思'.repeat(130);
+  const out = summarizeThoughtText(longText, 120);
+  assert.equal(out.length, 120);
+  assert.ok(out.endsWith('…'));
+});
+
+test('AC-4 CTO 裁②精细节流：连续 3 工具零吞并+tool_call 重置思考缓冲允许下段再 emit+每轮思考上限 4 次+tool_call_update 仅 failed 补发', async () => {
+  const c = new AcpClient('dsh', '/tmp/x');
+  const acts: { phase: string; summary: string }[] = [];
+  const inner = c as unknown as { state: string; sessionId: string | null; request: (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>> };
+  inner.state = 'connected'; inner.sessionId = 's';
+  let resolveReq!: (v: Record<string, unknown>) => void;
+  inner.request = () => new Promise<Record<string, unknown>>((res) => { resolveReq = res; });
+  const pr = c.prompt({ msgId: 'm-throttle', from: 'ceo', to: 'room', subject: 's', body: 'b' }, undefined, (info) => acts.push(info));
+
+  const feed = (update: Record<string, unknown>) =>
+    c.onWireLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/update', params: { update } }));
+
+  // 思考段①：累计达 60 字触发第 1 次 emit（无句号也触发），后续 chunk 不再重复 emit
+  feed({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '甲'.repeat(30) } });
+  assert.equal(acts.length, 0, '未满 60 且无句号暂不 emit');
+  feed({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '乙'.repeat(35) } });
+  assert.equal(acts.length, 1, '累计 >=60 字 emit 第 1 次思考');
+  assert.equal(acts[0]!.phase, 'thinking');
+  feed({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '同段后续补充不应再发' } });
+  assert.equal(acts.length, 1, '同段只 emit 一次');
+
+  // 连续 3 个不同 toolCallId 工具调用 → 全部 3 条逐条 emit（零同相位吞并）
+  feed({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'bash', kind: 'other', rawInput: { command: 'pwd' } });
+  feed({ sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'read', kind: 'read', rawInput: { file_path: '/a.ts' } });
+  feed({ sessionUpdate: 'tool_call', toolCallId: 'c3', title: 'grep', kind: 'search', rawInput: { pattern: 'TODO' } });
+  assert.equal(acts.length, 4, '连续 3 个不同工具调用全部逐条 emit 零吞并');
+
+  // tool_call 后新思考段②：缓冲已重置，遇句号 emit 第 2 次思考
+  feed({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '工具返回为空，改查日志。' } });
+  assert.equal(acts.length, 5, 'tool_call 重置思考缓冲后下段思考可再 emit');
+  assert.equal(acts[4]!.phase, 'thinking');
+  assert.equal(acts[4]!.summary, '工具返回为空，改查日志。');
+
+  // tool_call_update：completed 零发射；failed 补发（同 id 去重+脱敏）
+  feed({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', title: 'bash' });
+  assert.equal(acts.length, 5, 'completed 零发射防双行');
+  feed({ sessionUpdate: 'tool_call_update', toolCallId: 'c3', status: 'failed', title: 'bash', content: { text: 'exit 1 token=leak_secret_888' } });
+  feed({ sessionUpdate: 'tool_call_update', toolCallId: 'c3', status: 'failed', title: 'bash', content: { text: 'dup' } });
+  assert.equal(acts.length, 6, 'failed 补发 1 次且同 id 去重');
+  assert.equal(acts[5]!.phase, 'tool_use');
+  assert.ok(acts[5]!.summary.includes('Bash 失败:') && acts[5]!.summary.includes('[REDACTED]') && !acts[5]!.summary.includes('leak_secret_888'));
+
+  // 再触发 3 次思考（总第 3/4/5 次）验证每轮上限 4 次封顶
+  feed({ sessionUpdate: 'tool_call', toolCallId: 'c4', title: 'bash', rawInput: { command: 'echo 1' } });
+  feed({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '思考段三。' } }); // #3
+  feed({ sessionUpdate: 'tool_call', toolCallId: 'c5', title: 'bash', rawInput: { command: 'echo 2' } });
+  feed({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '思考段四。' } }); // #4 (达上限)
+  feed({ sessionUpdate: 'tool_call', toolCallId: 'c6', title: 'bash', rawInput: { command: 'echo 3' } });
+  feed({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '思考段五应被上限拦。' } }); // #5 不应 emit
+  const thoughtEmits = acts.filter((a) => a.phase === 'thinking');
+  assert.equal(thoughtEmits.length, 4, '每轮对话思考 emit 上限 4 次封顶防极端刷屏');
+
+  resolveReq({ stopReason: 'end_turn' });
+  await pr;
 });

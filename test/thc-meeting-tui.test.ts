@@ -579,7 +579,9 @@ test('TT-Ya 件二腿态分报四态断言：error code→报文映射全谱（w
 });
 
 test('TT-Yb 件三 activityLabel+件一文案统一源级断言（poll 面恢复行照役不动·「恢复」词面族统一）', async () => {
-  assert.equal(activityLabel('c-duty-cos', 'thinking', '思考中'), 'c-duty-cos 思考中… 思考中', 'thinking 简述形（0.9.38 ①摘要展开·daemon 上报直显）');
+  assert.equal(activityLabel('c-duty-cos', 'thinking', '思考中'), 'c-duty-cos 思考中…', 'thinking 旧占位词不重复拼（activity 跨仓裁③）');
+  assert.equal(activityLabel('c-duty-cos', 'thinking', '先查值守状态。'), 'c-duty-cos 思考中… 先查值守状态。', 'thinking 真实思考摘要展开');
+  assert.equal(activityLabel('c-duty-cos', 'tool_use', 'Bash(ls -la /srv/fleet)'), 'c-duty-cos Bash(ls -la /srv/fleet)', 'tool_use CC Bash(cmd) 形直显');
   assert.equal(activityLabel('c-duty-coo', 'tool_use', '读文件'), 'c-duty-coo 读文件', 'tool_use 摘要形');
   assert.equal(activityLabel('c-duty-coo', 'tool_use', ''), 'c-duty-coo 工具调用', '零摘要兜底形');
   const { readFileSync } = await import('node:fs');
@@ -589,6 +591,7 @@ test('TT-Yb 件三 activityLabel+件一文案统一源级断言（poll 面恢复
   assert.ok(src.includes("pollFlowState(lastPollOk, pollFailCount, true)"), 'L228 poll 面恢复行照役不动（pollFlowState 消费面在）');
   assert.ok(src.includes('council_activity'), '件三 activity 事件消费在（三面桥 TUI 侧）');
   assert.ok(src.includes('activityLive'), '活动简述态 Map 在（即焚零落史照守）');
+  assert.ok(src.includes("String(ev.summary ?? '').slice(0, 180)"), 'CTO 裁③：TUI activity summary 截断放宽至 180 与 server 对齐');
 });
 
 // ── TT-Z §1639 ws 客户端心跳协议面（pong/close 编码+分派面）──

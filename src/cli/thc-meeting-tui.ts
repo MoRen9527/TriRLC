@@ -176,10 +176,13 @@ export function wsLegStateLine(errCode: string, kind: 'down' | 'up', retried = 0
   return refused ? `〔连接〕本地隧道恢复（重试 ${retried} 次后·poll 兜底并存）` : `〔连接〕ws 已恢复（重试 ${retried} 次后·poll 兜底并存）`;
 }
 
-/** §1617 件三（DEM-062）：席位活动简述 label（thinking=「思考中…」·tool_use=摘要·白盒直测形）。 */
+/** §1617 件三（DEM-062）+ activity 跨仓裁③：席位活动简述 label（thinking=真实摘要·旧占位 '思考中' 不重复拼·tool_use=Bash(cmd) 等摘要直显）。 */
 export function activityLabel(seat: string, phase: string, summary: string): string {
-  // 0.9.38 工⑤三修①（CC 同风格·内容直显）：thinking 相位带摘要（daemon 上报·空=占位照守）/tool_use 命令直显
-  return phase === 'thinking' ? `${seat} 思考中…${summary ? ` ${summary}` : ''}` : `${seat} ${summary || '工具调用'}`;
+  const trimmed = summary.trim();
+  if (phase === 'thinking') {
+    return trimmed && trimmed !== '思考中' ? `${seat} 思考中… ${trimmed}` : `${seat} 思考中…`;
+  }
+  return `${seat} ${trimmed || '工具调用'}`;
 }
 
 
@@ -391,7 +394,8 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
                 // 零入 journal 零落 seen 照守（屏面留痕非存储面·零新增存储面令不违）·同 seat 同 label 防重照守
                 const seat = String(ev.seat ?? '');
                 const phase = String(ev.phase ?? '');
-                const summary = String(ev.summary ?? '').slice(0, 80);
+                // CTO 裁③（activity 跨仓窗）：截断放宽 80→180 与 TriCompany server.ts 对齐（零增删 wire 字段）
+                const summary = String(ev.summary ?? '').slice(0, 180);
                 if (seat && (phase === 'thinking' || phase === 'tool_use')) {
                   const label = activityLabel(seat, phase, summary);
                   if (activityLive.get(seat) !== label) {   // 同 seat 同 label 防重（相位/摘要变才落屏）
