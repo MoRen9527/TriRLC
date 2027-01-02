@@ -10,7 +10,18 @@
 // 主线）；REPL 极简对话形=尽力档候随。
 
 import { readFileSync } from 'node:fs';
+import { eastAsianWidth } from 'get-east-asian-width';
 import { Agent, WebSocket as UndiciWebSocket, type Dispatcher } from 'undici';
+
+/** 显示宽（中文全角=2·半角=1——bug④ 列错位实锚修：padEnd 按 length 算=中文宽差·EAW 修正形）。 */
+function displayWidth(s: string): number {
+  let w = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined) w += eastAsianWidth(cp);
+  }
+  return w;
+}
 
 export interface MeetingSendArgs {
   action: 'send';
@@ -250,9 +261,10 @@ export function isTestKind(kind: unknown): boolean {
  *  三形：代码块（``` 等宽保形零渲染原样行）+加粗（**text**→ANSI bold）+表格（|a|b| 等宽列对齐）。
  *  边界照卷：解析失败兜底=降级裸文（宁裸文不错排·try/catch 全包裹）·范围=发言正文（系统消息
  *  纯文本零渲染照 §1408）。
- *  工⑤（0.9.34·CTO 方向裁）：卡片形升级——结构块前 ● 符号微标（code=dim cyan/table=dim yellow·
- *  照 r-ink-tui ToolCallLine ● 族形态）+符号后内容两空格缩进=卡实现；正文段零符号（卡文字主体·
- *  ● 刷屏防——「每段前符号」取舍=结构块段读·CEO 观感锚实窗手测随调）。 */
+ *  工⑤（0.9.34·CTO 方向裁）：卡片形升级——结构块前 ● 符号微标（纯视觉符号·色分类型=code dim cyan/
+ *  table dim yellow·照 r-ink-tui ToolCallLine ● 族形态；**类型名词面零进用户面**——bug① CEO 实锚回修）
+ *  +符号后内容两空格缩进=卡实现；正文段零符号（卡文字主体·● 刷屏防）。
+ *  bug④（CEO 实锚）：表格列宽修正=EAW 显示宽算（padEnd 按 length=中文宽差列错位实锚修）。 */
 export function renderMarkdownAnsi(content: string): string {
   try {
     const lines = content.split('\n');
@@ -261,12 +273,15 @@ export function renderMarkdownAnsi(content: string): string {
     const tableBuf: string[][] = [];
     const flushTable = (): void => {
       if (!tableBuf.length) return;
-      out.push('  \x1b[2m\x1b[33m● table\x1b[39m\x1b[22m');   // 工⑤：表格块符号（dim yellow·两空格缩进对齐卡列）
+      out.push('  \x1b[2m\x1b[33m●\x1b[39m\x1b[22m');   // 工⑤：表格块符号（纯视觉 ●·dim yellow 色分·bug① 类型名摘除回修）
       const cols = Math.max(...tableBuf.map((r) => r.length));
       const widths: number[] = [];
-      for (let c = 0; c < cols; c++) widths.push(Math.max(...tableBuf.map((r) => String(r[c] ?? '').length)));
+      for (let c = 0; c < cols; c++) widths.push(Math.max(...tableBuf.map((r) => displayWidth(String(r[c] ?? '')))));
       for (const row of tableBuf) {
-        out.push('  ' + row.map((cell, c) => String(cell ?? '').padEnd(widths[c] ?? 0)).join('  '));
+        out.push('  ' + row.map((cell, c) => {
+          const s = String(cell ?? '');
+          return s + ' '.repeat(Math.max(0, (widths[c] ?? 0) - displayWidth(s)));   // bug④：显示宽 pad（EAW 修正）
+        }).join('  '));
       }
       tableBuf.length = 0;
     };
@@ -274,7 +289,7 @@ export function renderMarkdownAnsi(content: string): string {
       const line = raw;
       if (line.trim().startsWith('```')) {
         flushTable();
-        if (!inCode) out.push('  \x1b[2m\x1b[36m● code\x1b[39m\x1b[22m');   // 工⑤：代码块符号（dim cyan·围栏开侧出一次）
+        if (!inCode) out.push('  \x1b[2m\x1b[36m●\x1b[39m\x1b[22m');   // 工⑤：代码块符号（纯视觉 ●·dim cyan·bug① 类型名摘除回修）
         inCode = !inCode;
         continue;   // 围栏行零出（等宽保形=内容原样）
       }

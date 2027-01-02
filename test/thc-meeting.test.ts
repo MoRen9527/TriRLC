@@ -637,8 +637,8 @@ test('MD8 代码块卡形：● code 符号行（dim cyan）+内容缩进保形�
   const out = renderMarkdownAnsi('```bash\nls -la\n```');
   const lines = out.split('\n');
   assert.equal(lines.length, 2, '符号行+内容行（围栏行零出）');
-  assert.ok(lines[0]!.includes('● code'), '代码块符号');
-  assert.ok(lines[0]!.includes('\x1b[36m'), 'cyan 色分');
+  assert.ok(lines[0]!.includes('●') && !lines[0]!.includes('code'), '代码块符号（纯视觉·bug① 类型名零进用户面）');
+  assert.ok(lines[0]!.includes('\x1b[36m'), 'cyan 色分保留');
   assert.equal(lines[1], '  ls -la', '内容缩进保形');
 });
 
@@ -647,7 +647,7 @@ test('MD9 表格卡形：● table 符号行（dim yellow）+列对齐缩进照�
   const out = renderMarkdownAnsi('| A | B |\n|---|---|\n| 1 | 2 |');
   const lines = out.split('\n');
   assert.equal(lines.length, 3, '符号行+表头+数据');
-  assert.ok(lines[0]!.includes('● table') && lines[0]!.includes('\x1b[33m'), '表格符号 yellow');
+  assert.ok(lines[0]!.includes('●') && !lines[0]!.includes('table') && lines[0]!.includes('\x1b[33m'), '表格符号（纯视觉·yellow 色分·bug① 类型名摘）');
   assert.ok(lines[1]!.startsWith('  '), '内容两空格缩进');
 });
 
@@ -657,7 +657,7 @@ test('MD10 renderChunkFinal 卡形：● green 前缀+多行卡续行两空格�
   const lines = out.split('\n');
   assert.ok(lines[0]!.includes('首行\x1b[1m加粗\x1b[22m'), '首行 bold 照守');
   assert.ok(lines.slice(1).every((l) => l === '' || l.startsWith('  ')), '续行两空格缩进（卡形）');
-  assert.ok(lines.some((l) => l.includes('● table')), '块符号在卡内');
+  assert.ok(lines.some((l) => l.includes('●') && l.includes('\x1b[33m')), '块符号在卡内（bug① 纯视觉形）');
 });
 
 test('MD11 史行卡缩进（renderMessages 多行 body 续行两空格）+activity ∴ 词面（tui 源级）', async () => {

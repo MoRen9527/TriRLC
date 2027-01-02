@@ -398,9 +398,16 @@ test('TT-M1 markdown 三形（§1544 件①）：加粗 bold/代码块等宽保�
   const tbl = renderMarkdownAnsi('| 名称 | 数量 |\n|---|---|\n| 甲 | 1 |\n| 长名称乙 | 22 |');
   const tblLines = tbl.split('\n');
   assert.equal(tblLines.length, 4, '表格三行+块符号行（工⑤卡形·分隔行零出·表头照收）');
-  assert.ok(tblLines[0]!.includes('● table'), '表格块符号（dim yellow·工⑤）');
+  assert.ok(tblLines[0]!.includes('●') && !tblLines[0]!.includes('table') && tblLines[0]!.includes('\x1b[33m'), '表格块符号（纯视觉●·dim yellow·bug① 摘类型名）');
   assert.ok(tblLines[1]!.includes('名称'), '表头行在');
-  assert.ok(tblLines[2]!.indexOf('甲') < tblLines[2]!.indexOf('1'), '列对齐（padEnd 等宽）');
+  assert.ok(tblLines[2]!.indexOf('甲') < tblLines[2]!.indexOf('1'), '列对齐（EAW 显示宽 pad·bug④）');
+  // bug④ 实锚断言（EAW 显示列度量——pad 补显示宽·终端列对齐=真目标非字符串 idx）
+  const dispCol = (line: string, ch: string): number => {
+    let w = 0;
+    for (const c of line.slice(0, line.indexOf(ch))) w += c.codePointAt(0)! > 0xffff || (c >= '\u1100' && c <= '\u9fff') || (c >= '\uac00' && c <= '\ud7af') || (c >= '\u3000' && c <= '\u30ff') ? 2 : 1;
+    return w;
+  };
+  assert.equal(dispCol(tblLines[2]!, '1'), dispCol(tblLines[3]!, '2'), 'bug④ 实锚：中文列宽修正后两数据行第二列显示列对齐（EAW pad）');
   // 降级裸文兜底（宁裸文不错排——try/catch 全包裹面·异常输入零炸零错排）
   assert.equal(renderMarkdownAnsi('普通裸文'), '普通裸文', '裸文直通');
   assert.ok(!renderMarkdownAnsi('纯正文一段').includes('●'), '正文段零符号（工⑤取舍=结构块段读·卡文字主体）');
