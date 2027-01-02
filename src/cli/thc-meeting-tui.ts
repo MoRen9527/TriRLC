@@ -171,7 +171,8 @@ export function wsLegStateLine(errCode: string, kind: 'down' | 'up', retried = 0
 
 /** §1617 件三（DEM-062）：席位活动简述 label（thinking=「思考中…」·tool_use=摘要·白盒直测形）。 */
 export function activityLabel(seat: string, phase: string, summary: string): string {
-  return phase === 'thinking' ? `${seat} 思考中…` : `${seat} ${summary || '工具调用'}`;
+  // 0.9.38 工⑤三修①（CC 同风格·内容直显）：thinking 相位带摘要（daemon 上报·空=占位照守）/tool_use 命令直显
+  return phase === 'thinking' ? `${seat} 思考中…${summary ? ` ${summary}` : ''}` : `${seat} ${summary || '工具调用'}`;
 }
 
 
@@ -362,17 +363,22 @@ export async function startMeetingTui(deps: MeetingCliDeps = {}): Promise<Meetin
         try {
               const ev = JSON.parse(String(msgEvent.data)) as { type?: string; message?: Record<string, unknown>; ref_msg_id?: unknown; delta?: unknown; done?: unknown; seat?: unknown; phase?: unknown; summary?: unknown };
               if (ev.type === 'council_activity') {
-                // §1617 件三（DEM-062）：席位活动简述行（daemon 相位级上报→等待期可视——66s 生成期
-                // 焦虑直治·即焚零落史零落 seen·活行 \r 重绘单行态照 chunk 族·chunk delta 达=该席活动终清）
+                // §1617 件三（DEM-062）：席位活动简述行（daemon 相位级上报→等待期可视）
+                // 0.9.38 工⑤三修①②（CEO 实窗设计令）：activity 行落屏留痕（即时 out 一行·零 \r 活行——
+                // 与回复分行视觉分层照 CEO 样例「● seat bash 一行→seat> [新] 一行→正文缩进卡」）——
+                // 零入 journal 零落 seen 照守（屏面留痕非存储面·零新增存储面令不违）·同 seat 同 label 防重照守
                 const seat = String(ev.seat ?? '');
                 const phase = String(ev.phase ?? '');
                 const summary = String(ev.summary ?? '').slice(0, 80);
                 if (seat && (phase === 'thinking' || phase === 'tool_use')) {
                   const label = activityLabel(seat, phase, summary);
-                  activityLive.set(seat, label);
-                  // 0.9.37：相位分符（● 语义归位——thinking=∴ 照 ThinkingLine·tool_use=● 照 ToolCallLine 工具动作行）
-                  const phaseMark = phase === 'tool_use' ? '●' : '∴';
-                  process.stdout.write(`\r${C_CLEAREOL}${C_GRAY}${phaseMark} ${label}${C_RESET}`);
+                  if (activityLive.get(seat) !== label) {   // 同 seat 同 label 防重（相位/摘要变才落屏）
+                    activityLive.set(seat, label);
+                    // 0.9.37：相位分符（● 语义归位——thinking=∴ 照 ThinkingLine·tool_use=● 照 ToolCallLine 工具动作行）
+                    const phaseMark = phase === 'tool_use' ? '●' : '∴';
+                    out(`${C_GRAY}${phaseMark} ${label}${C_RESET}`);
+                    rl.prompt();
+                  }
                 }
               } else if (ev.type === 'council_chunk') {
                 // 0.9.19：chunk 流式活行（daemon chunk 事件→活行 \r 重绘打字机质感——零入史零落 seen/journal

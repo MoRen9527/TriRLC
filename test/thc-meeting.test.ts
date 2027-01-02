@@ -669,3 +669,50 @@ test('MD11 史行卡缩进（renderMessages 多行 body 续行两空格）+activ
   const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
   assert.ok(src.includes("phase === 'tool_use' ? '●' : '∴'"), 'activity 相位分符（0.9.37 ● 归位 tool_use=ToolCallLine 语义实锚·∴=thinking 照守）');
 });
+
+// ── 0.9.38 工⑤三修案族（bug③ 双文回修+activity 落屏/展开·CEO 实窗设计令）──
+
+test('BG1 发信 body 缺省：objective 空=零 body（subject 即全文·bug③ 双文根因销）', async () => {
+  const { runMeetingAction } = await import('../src/cli/thc-meeting.js');
+  let wireBody: unknown = 'SENTINEL';
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: unknown }) => {
+    if (String(url).includes('/v1/council/messages') && init?.method === 'POST') {
+      wireBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return { ok: true, status: 200, json: async () => ({ ok: true, message: { msg_id: 'CV-b1', to_seat: 'room', kind: 'chat', state: 'pending', created_at: '2027-01-02T03:00:00Z' } }) } as unknown as Response;
+    }
+    throw new Error('unexpected call');
+  }) as unknown as typeof fetch;
+  await runMeetingAction({ action: 'send', title: 'c-duty-cos跟m-cos打个招呼', type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
+  assert.ok(!('body' in wireBody) || wireBody.body === '' || wireBody.body === undefined, 'objective 空=零 body（subject 即全文·双文根因销）');
+  assert.equal((wireBody as Record<string, unknown>).subject, 'c-duty-cos跟m-cos打个招呼');
+});
+
+test('BG2 objective 有=body=objective（零 title 拼接·「——」形退役照守）', async () => {
+  const { runMeetingAction } = await import('../src/cli/thc-meeting.js');
+  let wireBody: Record<string, unknown> = {};
+  const fetchFn = (async (url: unknown, init?: { method?: string; body?: unknown }) => {
+    if (String(url).includes('/v1/council/messages') && init?.method === 'POST') {
+      wireBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return { ok: true, status: 200, json: async () => ({ ok: true, message: { msg_id: 'CV-b2', to_seat: 'room', kind: 'chat', state: 'pending', created_at: '2027-01-02T03:00:00Z' } }) } as unknown as Response;
+    }
+    throw new Error('unexpected call');
+  }) as unknown as typeof fetch;
+  await runMeetingAction({ action: 'send', title: '标题', objective: '目标内容', type: 'chat', toSeat: 'room' }, { fetchFn, token: 't' });
+  assert.equal(wireBody.body, '目标内容', 'body=objective（零 title 拼接）');
+});
+
+test('BG3 渲染侧旧信兼容：body 首行=subject 同文→剥首行（双文防·旧信在库兼容）', async () => {
+  const { renderMessages } = await import('../src/cli/thc-meeting.js');
+  const rows = [{ id: 'bg3', state: 'pending', kind: 'chat', from_seat: 'ceo', to_seat: 'room', subject: '打个招呼', body: '打个招呼', created_at: new Date().toISOString() }];
+  const all = renderMessages(rows);
+  assert.equal((all.match(/打个招呼/g) ?? []).length, 1, '同文单显（旧信剥首行·双文销）');
+});
+
+test('BG4 activity 落屏形：out 落屏+rl.prompt+防重词面（tui 源级·②分行留痕照守）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(fileURLToPath(new URL('../src/cli/thc-meeting-tui.ts', import.meta.url)), 'utf8');
+  assert.ok(src.includes('activityLive.get(seat) !== label'), '同 seat 同 label 防重（相位/摘要变才落屏）');
+  assert.ok(src.includes("out(`${C_GRAY}${phaseMark} ${label}${C_RESET}`)"), 'activity 落屏留痕（out 形·零 \\r 活行）');
+  assert.ok(!src.includes("process.stdout.write(`\\r${C_CLEAREOL}${C_GRAY}${phaseMark} ${label}`)"), '旧 \\r 活行形摘守（0.9.38 落屏形替换）');
+  assert.ok(src.includes("phase === 'tool_use' ? '●' : '∴'"), '相位分符照守（0.9.37 形）');
+});

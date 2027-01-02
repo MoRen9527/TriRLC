@@ -357,8 +357,13 @@ export function renderMessages(rows: MessageRow[], seen?: Set<string>, now: numb
       const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
       return `${quoteFace}\n${seatColor(from)}${from}${C_RESET}>\n${bodyBlock}${meta}`;
     }
-    // §1544 三件形（dim 尾注照守）·0.9.36（⑤ CEO 实窗拍板·CTO 裁）：卡形分行——`from>` 头行+正文块全缩进两空格
-    const bodyMd = renderMarkdownAnsi(subjectRaw + (bodyRaw ? '\n' + bodyRaw : ''));
+    // §1544 三件形（dim 尾注照守）·0.9.36：卡形分行——`from>` 头行+正文块全缩进两空格
+    // 0.9.38 bug③ 渲染侧兼容：旧信 body 首行=subject 同文→剥首行（双文防——发信侧已修新信零双文·旧信在库兼容渲染）
+    let bodyFace = bodyRaw;
+    if (bodyFace && subjectRaw && bodyFace.split('\n')[0]?.trim() === subjectRaw.trim()) {
+      bodyFace = bodyFace.split('\n').slice(1).join('\n');
+    }
+    const bodyMd = renderMarkdownAnsi(subjectRaw + (bodyFace ? '\n' + bodyFace : ''));
     const bodyBlock = bodyMd.split('\n').map((l) => (l === '' ? '' : '  ' + l)).join('\n');
     const head = `${seatColor(from)}${from}${C_RESET}>${fresh}`;
     const meta = `\n  ${C_DIM}#${id}·${state}·${hhmm(r.created_at)}${C_RESET}`;
@@ -581,10 +586,13 @@ export async function fetchJournalTail(
 async function dispatchAction(action: MeetingAction, deps: MeetingCliDeps): Promise<MeetingCliResult> {
   const from = deps.fromSeat ?? 'ceo';
   if (action.action === 'send') {
-    const bodyText = action.body ?? [action.title, action.objective].filter(Boolean).join(' —— ');
+    // 0.9.38 bug③ 回修（CEO 实窗双文实锚）：objective 空=bodyText 空（零 body——subject 即全文——
+    // 原「title+objective 拼·objective 空=title 落 body」=subject+body 同文双行实锚）；objective 有=body=objective
+    // （title 已在 subject 面·「——」拼接形退役防双文）；显式 --body 恒覆盖照守。
+    const bodyText = action.body ?? (action.objective ? action.objective : '');
     const r = await callTos(deps, 'POST', '/v1/council/messages', {
       from_seat: from, to_seat: action.toSeat, kind: action.type,
-      subject: action.title, body: bodyText,
+      subject: action.title, ...(bodyText ? { body: bodyText } : {}),
       ...(action.objective ? { refs: { objective: action.objective } } : {}),
     });
     if (r.exitCode !== 0) return viewOfFailure(deps, r);
