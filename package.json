@@ -1,13 +1,14 @@
 {
   "name": "trirlc",
-  "version": "0.9.44",
+  "version": "0.9.45",
   "private": true,
   "description": "TriMetaverse R-plane Local Controller",
   "type": "module",
   "bin": {
     "trirlc": "./dist/cli.js",
     "trilc": "./dist/cli.js",
-    "thc": "./dist/cli/cli-thc.js"
+    "thc": "./dist/cli/cli-thc.js",
+    "tcos-council-send": "./dist/cli/tcos-council-send.js"
   },
   "engines": {
     "node": ">=20.0.0"
